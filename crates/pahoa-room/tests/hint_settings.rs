@@ -152,7 +152,7 @@ fn total_mode_grants_exactly_that_many_hints_without_points() {
     assert_eq!(used(&room, slot), 2);
     let refused = hint(&mut room, conn, slot);
     assert_eq!(used(&room, slot), 2);
-    assert!(refused.contains("You have 0 of 2 hints left."), "{refused}");
+    assert_eq!(refused, "You can't afford another hint right now!");
 }
 
 #[test]
@@ -398,4 +398,73 @@ fn hint_show_lists_existing_hints_and_gives_nothing_away() {
     }
     assert_eq!(used(&room, slot), 2);
     assert_eq!(room.hints_for((0, slot)).len(), stored);
+}
+
+#[test]
+fn only_the_new_hint_is_announced_and_a_refusal_shows_none() {
+    if skip_without(FIXTURE) {
+        return;
+    }
+    let (mut room, conn, slot) = setup(options(HintMode::Total, "10", 2));
+    let item = most_owed_item(&room, slot).unwrap();
+    let ask = format!("!hint {item}");
+
+    let sink = say(&mut room, conn, &ask);
+    let first = shown(&sink, conn, &room);
+    assert_eq!(first.len(), 1);
+
+    // Everyone listens, so nobody can be told of the first copy unnoticed.
+    let players: Vec<_> = room
+        .multidata()
+        .player_slots()
+        .filter(|(other, _)| **other != slot)
+        .map(|(other, info)| (*other, info.name.clone(), info.game.clone()))
+        .collect();
+    let others: Vec<(u32, ConnId)> = players
+        .into_iter()
+        .map(|(other, name, game)| {
+            let id = 100 + u64::from(other);
+            (other, join(&mut room, id, &name, &game, 0b111))
+        })
+        .collect();
+
+    let sink = say(&mut room, conn, &ask);
+    let second = shown(&sink, conn, &room);
+    assert_eq!(second.len(), 1);
+    assert_ne!(first, second);
+    for (other, listener) in &others {
+        let expected = if *other == second[0].0 {
+            &second[..]
+        } else {
+            &[]
+        };
+        assert_eq!(shown(&sink, *listener, &room), expected, "slot {other}");
+    }
+
+    let sink = say(&mut room, conn, &ask);
+    assert!(shown(&sink, conn, &room).is_empty());
+    for (other, listener) in &others {
+        assert!(shown(&sink, *listener, &room).is_empty(), "slot {other}");
+    }
+}
+
+#[test]
+fn hinting_when_every_copy_is_known_points_to_hint_show() {
+    if skip_without(FIXTURE) {
+        return;
+    }
+    // Free hints grant every copy at once.
+    let (mut room, conn, slot) = setup(options(HintMode::Percent, "0", 0));
+    let item = most_owed_item(&room, slot).unwrap();
+    hint(&mut room, conn, slot);
+    let count = used(&room, slot);
+
+    assert_eq!(
+        hint(&mut room, conn, slot),
+        format!(
+            "Every \"{item}\" is already hinted or found. \
+             Use !hint_show {item} to see your hints."
+        )
+    );
+    assert_eq!(used(&room, slot), count);
 }

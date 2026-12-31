@@ -64,6 +64,8 @@ pub(super) enum CheatAnnounce {
 /// all. Bounded output is worth a truncation notice at this scale.
 const MAX_LIST_LINES: usize = 500;
 
+const CANNOT_AFFORD: &str = "You can't afford another hint right now!";
+
 /// Name, argument spec, and help text: the listing `!help` prints.
 ///
 /// The reference generates this by reflecting over each handler's signature
@@ -1274,9 +1276,28 @@ impl Room {
                     if for_location { "Location" } else { "Item" }
                 )
             } else {
-                funds.refusal()
+                CANNOT_AFFORD.to_string()
             };
             self.notify(caller, text, out);
+            return;
+        }
+
+        if candidates
+            .iter()
+            .all(|h| h.found || self.hints.contains(key, &h.identity()))
+        {
+            let show = if for_location {
+                "!hints_all".to_string()
+            } else {
+                format!("!hint_show {subject}")
+            };
+            self.notify(
+                caller,
+                format!(
+                    "Every \"{subject}\" is already hinted or found. Use {show} to see your hints."
+                ),
+                out,
+            );
             return;
         }
 
@@ -1402,8 +1423,8 @@ impl Room {
         }
     }
 
-    /// Split candidates into already-known and new, charge for the new ones,
-    /// and announce whatever the player ended up with.
+    /// Grant what the slot can afford of the candidates that are new to it,
+    /// charge for those, and announce them.
     /// `caller` is `None` for an administrator's hint: the economy applies exactly
     /// as it would to the player, but there is no caller to explain it to. The
     /// count of hints actually granted comes back for the admin API's response.
@@ -1416,26 +1437,14 @@ impl Room {
     ) -> usize {
         let team = key.0;
         let funds = self.hint_balance(key);
-        let (known, fresh): (Vec<Hint>, Vec<Hint>) = candidates
+        let unfound: Vec<Hint> = candidates
             .into_iter()
-            .partition(|h| self.hints.contains(key, &h.identity()));
-
-        if fresh.is_empty() {
-            if !known.is_empty() {
-                self.show_hints(caller, key, known, out);
-                if let Some(caller) = caller {
-                    self.notify(
-                        caller,
-                        "Hint was previously used, no points deducted.".to_string(),
-                        out,
-                    );
-                }
-            }
+            .filter(|h| !h.found && !self.hints.contains(key, &h.identity()))
+            .collect();
+        if unfound.is_empty() {
             return 0;
         }
-
-        let (found, unfound): (Vec<Hint>, Vec<Hint>) = fresh.into_iter().partition(|h| h.found);
-        let budget = crate::hints::budget(&funds, !unfound.is_empty());
+        let budget = crate::hints::budget(&funds, true);
 
         // Split the borrow: the sphere lookup reads the multidata while the
         // shuffle advances the room's PRNG.
@@ -1446,18 +1455,10 @@ impl Room {
         };
 
         let granted_count = granted.len();
-        // Everything the slot *newly* learns: the paid ones and the free ones
-        // alike. A hint for an item at an already-checked location costs
-        // nothing and takes the `found` path, but the player still walks away
-        // knowing something they did not: recording only what was paid for
-        // would leave the history disagreeing with the player about what they
-        // were told. `known` is excluded because they had it already.
-        //
         // Described before `hints_used` moves, since that is what `hint_balance`
         // reads and the "after" balance has to be taken on the far side of it.
-        let described: Vec<String> = found
+        let described: Vec<String> = granted
             .iter()
-            .chain(granted.iter())
             .map(|hint| {
                 // Item names belong to the receiver's game and location names to
                 // the finder's; crossing them over is the classic way to render
@@ -1491,35 +1492,22 @@ impl Room {
             ));
         }
 
-        // Already-found hints are free, so they ride along with whatever was
-        // paid for, and the ones the player already had are re-announced.
-        let mut announce = found;
-        announce.extend(known);
-        announce.extend(granted);
-        // The follow-up message turns on whether the player got *anything*,
-        // not on whether they paid (`MultiServer.py:1792-1804`).
-        let got_something = !announce.is_empty();
-        self.show_hints(caller, key, announce, out);
+        // Only what is new. The reference also re-announces found and already
+        // hinted copies, to everyone they concern.
+        self.show_hints(caller, key, granted, out);
 
         if !remaining.is_empty() {
             let now = self.hint_balance(key);
-            // Floored division, like Python's `//`: with a negative balance the
-            // truncating form would report "you can't afford any more" as
-            // "rerun for more".
-            let broke = match now.rules.mode {
-                HintMode::Percent => now.cost != 0 && now.points.div_euclid(now.cost) == 0,
-                HintMode::Total | HintMode::Hybrid => !now.can_afford(),
-            };
-            let text = if got_something && broke {
+            let text = if granted_count == 0 {
+                CANNOT_AFFORD.to_string()
+            } else if now.can_afford() {
+                "There may be more hintables, you can rerun the command to find more.".to_string()
+            } else {
                 format!(
                     "There may be more hintables, however, you cannot afford to pay for \
                      any more.  {}",
                     now.shortfall()
                 )
-            } else if got_something {
-                "There may be more hintables, you can rerun the command to find more.".to_string()
-            } else {
-                now.refusal()
             };
             if let Some(caller) = caller {
                 self.notify(caller, text, out);

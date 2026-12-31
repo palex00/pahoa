@@ -161,11 +161,11 @@ fn selection_and_pricing_match_archipelago() {
             })
             .collect();
 
+        // pahoa announces only what was bought; Archipelago adds `case["free"]`.
         let expected: BTreeSet<HintKey> = case["granted"]
             .as_array()
             .unwrap()
             .iter()
-            .chain(case["free"].as_array().unwrap())
             .map(key_of)
             .collect();
 

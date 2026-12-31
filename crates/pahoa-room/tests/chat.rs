@@ -511,7 +511,7 @@ fn hinting_an_item_costs_points_and_grants_exactly_one() {
     assert!(
         out.iter().any(|t| t.contains("can't afford")
             || t.contains("cannot afford")
-            || t.contains("previously used")),
+            || t.contains("already hinted")),
         "{out:?}"
     );
 }

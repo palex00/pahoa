@@ -283,19 +283,7 @@ impl HintBalance {
         Some((missing as u64).div_ceil(u64::from(check_points)) as i64)
     }
 
-    /// Why a hint was refused.
-    pub fn refusal(&self) -> String {
-        let Self { cost, points, .. } = self;
-        match self.rules.mode {
-            HintMode::Percent => format!(
-                "You can't afford the hint. You have {points} points and need at least {cost}."
-            ),
-            HintMode::Total | HintMode::Hybrid => {
-                format!("You can't afford the hint. {}", self.shortfall())
-            }
-        }
-    }
-
+    /// Why another hint cannot be paid for.
     pub fn shortfall(&self) -> String {
         let Self { cost, points, .. } = self;
         let total = self.rules.total;
