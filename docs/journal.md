@@ -275,9 +275,9 @@ Several of the events above are worth a note on why they are shaped as they are:
 
 - **`hints` carries both balances, not just the cost.** Hint price is a percentage of a slot's own
   location count and can be changed mid-room with `!admin /option hint_cost`, so a cost recorded in
-  isolation cannot be checked against anything afterwards. `points_before` and `points_after` can. A
-  hint for an item at an already-checked location is free, and shows up as the two being equal,
-  which is the distinction an organizer is usually being asked to adjudicate.
+  isolation cannot be checked against anything afterwards. `points_before` and `points_after` can.
+  Only newly bought hints are recorded, so the two are equal only when hints are free or were paid
+  for from a fixed number of hints.
 - **`cheat` exists because no `check` can account for it.** `!getitem` moves an item with no location
   behind it, so without this line the history reads as a complete account of where every item came
   from and quietly is not. `item_cheat` defaults to *on*, so this is reachable in any room that has

@@ -1121,6 +1121,21 @@ The protocol has no notion of any of this, so clients get an approximation:
 `total` and `hybrid` mode so that dividing it by the price gives the number of
 hints left. `!hint` reports the real numbers.
 
+Players have these commands:
+
+| command | |
+|---|---|
+| `!hint` | What a hint costs, how many are affordable, and how many more locations to check for the next one |
+| `!hint <item>`, `!hint_location <location>` | Buy a hint |
+| `!hint_show <item>` | The hints the slot already has for an item, without using one |
+| `!hints` | The slot's hints that have not been found yet |
+| `!hints_all` | All of the slot's hints |
+
+This differs from Archipelago in two ways, whatever the mode. There, a bare
+`!hint` lists every hint, and buying one re-announces all matching hints to
+everyone they concern. Here only the newly bought hint is announced, and a
+refused `!hint` lists nothing.
+
 ### Inspecting
 
 ```sh
