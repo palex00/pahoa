@@ -135,7 +135,14 @@ const HELP: &[(&str, &str, &str)] = &[
         "Use !hint {item_name},\n    \
          for example !hint Lamp to get a spoiler peek for that item.\n    \
          If hint costs are on, this will only give you one new result,\n    \
-         you can rerun the command to get more in that case.",
+         you can rerun the command to get more in that case.\n    \
+         Without an item name, shows what a hint costs and what you can afford.",
+    ),
+    ("hints", "", "List your hints that have not been found yet"),
+    (
+        "hints_all",
+        "",
+        "List all of your hints, including found ones",
     ),
     (
         "hint_location",
@@ -244,6 +251,8 @@ impl Room {
             "collect" => self.cmd_collect(caller, out),
             "countdown" => self.cmd_countdown(caller, first, out),
             "remaining" => self.cmd_remaining(caller, out),
+            "hints" => self.cmd_hints(caller, false, out),
+            "hints_all" => self.cmd_hints(caller, true, out),
             _ => self.unknown_command(caller, name, out),
         }
     }
@@ -502,7 +511,10 @@ impl Room {
         ];
         // The reference has no such options, so a room not using them says nothing.
         if o.hint_mode != HintMode::Percent {
-            texts.push(format!("Option hint_mode is set to {}", o.hint_mode.as_text()));
+            texts.push(format!(
+                "Option hint_mode is set to {}",
+                o.hint_mode.as_text()
+            ));
             texts.push(format!("Option hint_total is set to {}", o.hint_total));
         }
         if let Some(key) = self.slot_of(caller)
@@ -1211,11 +1223,12 @@ impl Room {
         let slot = key.1;
         let funds = self.hint_balance(key);
 
-        // Bare `!hint` re-shows what you already know and quotes the price.
+        // The reference lists every hint here; that is `!hints_all`.
         if input.is_empty() {
-            let owned: Vec<Hint> = self.hints.get(key).to_vec();
-            self.show_hints(Some(caller), key, owned, Some(&[slot]), out);
-            self.notify(caller, funds.quote(), out);
+            let unchecked = self.data.locations.count_for(slot) - self.checked_count(key);
+            let mut lines = funds.quote(self.options.location_check_points, unchecked);
+            lines.push("Use !hints to list your active hints.".to_string());
+            self.notify_multiple(caller, lines, out);
             return;
         }
 
@@ -1304,6 +1317,55 @@ impl Room {
         self.pay_for_hints(Some(caller), key, candidates, out);
     }
 
+    /// `!hints` and `!hints_all`, which the reference does not have.
+    fn cmd_hints(&self, caller: Caller<'_>, include_found: bool, out: &mut dyn EffectSink) {
+        let Some(key) = self.slot_of(caller) else {
+            return;
+        };
+        let hints: Vec<Hint> = self
+            .hints
+            .get(key)
+            .iter()
+            .filter(|h| include_found || !h.found)
+            .cloned()
+            .collect();
+        if hints.is_empty() {
+            let text = if include_found {
+                "You have no hints."
+            } else {
+                "You have no active hints."
+            };
+            self.notify(caller, text.to_string(), out);
+            return;
+        }
+        self.list_hints(caller, key, hints, out);
+    }
+
+    /// Show the caller hints the slot already has. Nothing is stored, and
+    /// nobody else is told.
+    fn list_hints(
+        &self,
+        caller: Caller<'_>,
+        key: SlotKey,
+        mut hints: Vec<Hint>,
+        out: &mut dyn EffectSink,
+    ) {
+        hints.sort_by_key(|h| (h.finding_player != key.1, !h.found));
+        match caller {
+            Caller::Conn(conn) => {
+                if self.hears_replies(caller) {
+                    let messages: Vec<ServerPacket> =
+                        hints.iter().map(Self::hint_message).collect();
+                    out.send(conn, &messages);
+                }
+            }
+            Caller::Slot { .. } => {
+                let lines = hints.iter().map(|h| self.hint_text(key.0, h)).collect();
+                self.notify_multiple(caller, lines, out);
+            }
+        }
+    }
+
     /// Split candidates into already-known and new, charge for the new ones,
     /// and announce whatever the player ended up with.
     /// `caller` is `None` for an administrator's hint: the economy applies exactly
@@ -1324,7 +1386,7 @@ impl Room {
 
         if fresh.is_empty() {
             if !known.is_empty() {
-                self.show_hints(caller, key, known, None, out);
+                self.show_hints(caller, key, known, out);
                 if let Some(caller) = caller {
                     self.notify(
                         caller,
@@ -1401,7 +1463,7 @@ impl Room {
         // The follow-up message turns on whether the player got *anything*,
         // not on whether they paid (`MultiServer.py:1792-1804`).
         let got_something = !announce.is_empty();
-        self.show_hints(caller, key, announce, None, out);
+        self.show_hints(caller, key, announce, out);
 
         if !remaining.is_empty() {
             let now = self.hint_balance(key);
@@ -1440,7 +1502,6 @@ impl Room {
         caller: Option<Caller<'_>>,
         key: SlotKey,
         hints: Vec<Hint>,
-        recipients: Option<&[u32]>,
         out: &mut dyn EffectSink,
     ) {
         let (team, slot) = key;
@@ -1455,7 +1516,7 @@ impl Room {
             let lines = shown.iter().map(|h| self.hint_text(team, h)).collect();
             self.notify_multiple(caller, lines, out);
         }
-        self.notify_hints(team, hints, false, false, recipients, out);
+        self.notify_hints(team, hints, false, false, None, out);
     }
 
     /// A hint as a client would render it, names and all.

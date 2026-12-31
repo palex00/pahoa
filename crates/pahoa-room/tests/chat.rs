@@ -441,7 +441,9 @@ fn a_bare_hint_quotes_the_price() {
         return;
     }
     let (mut room, conn, slot) = setup().unwrap();
-    let cost = RoomOptions::default().hint_cost_for(room.multidata().locations.count_for(slot));
+    let total = room.multidata().locations.count_for(slot);
+    let cost = RoomOptions::default().hint_cost_for(total);
+    let s = if cost == 1 { "" } else { "s" };
 
     let mut sink = Recorder::default();
     room.handle(conn, say("!hint"), &mut sink);
@@ -449,7 +451,14 @@ fn a_bare_hint_quotes_the_price() {
     let out = results(&sink, conn, &room);
     assert_eq!(
         out,
-        [format!("A hint costs {cost} points. You have 0 points.")]
+        [
+            format!(
+                "A hint costs {cost} point{s} (10% of your {total} locations). \
+                 You get 1 point per location checked."
+            ),
+            format!("You can afford 0 hints. Check {cost} more location{s} for another one."),
+            "Use !hints to list your active hints.".to_string(),
+        ]
     );
 }
 

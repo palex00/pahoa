@@ -162,16 +162,14 @@ impl HintRules {
     pub fn balance(&self, earned: i64, total_locations: usize, used: i64) -> HintBalance {
         let cost = self.cost.for_locations(total_locations);
         let total = i64::from(self.total);
-        let (points, hints_left) = match self.mode {
-            HintMode::Percent => (earned - cost * used, 0),
-            HintMode::Total => (earned, (total - used).max(0)),
-            HintMode::Hybrid if cost == 0 => (earned, total),
+        let (points, hints_left, overdrawn) = match self.mode {
+            HintMode::Percent => (earned - cost * used, 0, 0),
+            HintMode::Total => (earned, (total - used).max(0), 0),
+            HintMode::Hybrid if cost == 0 => (earned, total, 0),
             HintMode::Hybrid => {
                 let by_points = used.min(earned / cost);
-                (
-                    earned - cost * by_points,
-                    (total - (used - by_points)).clamp(0, total),
-                )
+                let left = total - (used - by_points);
+                (earned - cost * by_points, left.max(0), (-left).max(0))
             }
         };
         HintBalance {
@@ -180,6 +178,7 @@ impl HintRules {
             cost,
             points,
             hints_left,
+            overdrawn,
         }
     }
 
@@ -216,6 +215,14 @@ pub struct HintBalance {
     pub points: i64,
     /// Hints left that cost no points. Always 0 in percent mode.
     pub hints_left: i64,
+    /// Hybrid mode: hints used beyond what the settings now allow. Points pay
+    /// these off before they buy another one.
+    overdrawn: i64,
+}
+
+fn counted(n: i64, noun: &str) -> String {
+    let plural = if n == 1 { "" } else { "s" };
+    format!("{n} {noun}{plural}")
 }
 
 impl HintBalance {
@@ -228,26 +235,52 @@ impl HintBalance {
         by_points || self.hints_left > 0
     }
 
-    /// The answer to a bare `!hint`.
-    pub fn quote(&self) -> String {
-        let Self {
-            rules,
-            cost,
-            points,
-            hints_left,
-            ..
-        } = self;
-        match rules.mode {
-            HintMode::Percent => {
-                format!("A hint costs {cost} points. You have {points} points.")
+    /// The answer to a bare `!hint`, given how many locations are unchecked.
+    pub fn quote(&self, check_points: u32, unchecked: usize) -> Vec<String> {
+        let total = self.rules.total;
+        let mut lines = Vec::new();
+        if self.rules.mode == HintMode::Total {
+            lines.push(format!(
+                "You have {} of {total} hints left.",
+                self.hints_left
+            ));
+        } else if self.unlimited() {
+            lines.push("Hints are free.".to_string());
+        } else {
+            lines.push(format!(
+                "A hint costs {} ({}% of your {}). You get {} per location checked.",
+                counted(self.cost, "point"),
+                self.rules.cost,
+                counted(self.total_locations as i64, "location"),
+                counted(i64::from(check_points), "point"),
+            ));
+            let affordable = (self.points / self.cost).max(0);
+            let mut line = format!("You can afford {}.", counted(affordable, "hint"));
+            if let Some(checks) = self.checks_to_next(check_points)
+                && checks <= unchecked as i64
+            {
+                let checks = counted(checks, "more location");
+                line.push_str(&format!(" Check {checks} for another one."));
             }
-            HintMode::Total => format!("You have {hints_left} of {} hints left.", rules.total),
-            HintMode::Hybrid => format!(
-                "A hint costs {cost} points. You have {points} points and {hints_left} of {} \
-                 free hints left.",
-                rules.total
-            ),
+            lines.push(line);
+            if self.rules.mode == HintMode::Hybrid {
+                lines.push(format!(
+                    "You also have {} of {total} free hints left.",
+                    self.hints_left
+                ));
+            }
         }
+        lines
+    }
+
+    /// How many more checks buy one more hint, or `None` if checks earn nothing.
+    fn checks_to_next(&self, check_points: u32) -> Option<i64> {
+        if check_points == 0 {
+            return None;
+        }
+        let affordable = (self.points / self.cost).max(0);
+        let missing = self.cost * (affordable + self.overdrawn + 1) - self.points;
+        Some((missing as u64).div_ceil(u64::from(check_points)) as i64)
     }
 
     /// Why a hint was refused.
@@ -495,6 +528,53 @@ mod tests {
             let price = HintCost::from(r.wire_cost()).for_locations(500);
             assert_eq!(balance.wire_points() / price, hints, "{r}");
         }
+    }
+
+    #[test]
+    fn a_quote_counts_locations_rather_than_points() {
+        let quote = |r: HintRules, earned, used, check_points, unchecked| {
+            r.balance(earned, 200, used).quote(check_points, unchecked)
+        };
+        let percent = rules(HintMode::Percent, "7.5", 0);
+        assert_eq!(
+            quote(percent, 40, 0, 2, 100),
+            [
+                "A hint costs 15 points (7.5% of your 200 locations). \
+                 You get 2 points per location checked.",
+                "You can afford 2 hints. Check 3 more locations for another one.",
+            ]
+        );
+        // In debt by 5, so the next hint is 20 points away.
+        assert_eq!(
+            quote(percent, 10, 1, 1, 100)[1],
+            "You can afford 0 hints. Check 20 more locations for another one."
+        );
+        // Nothing is promised that checking cannot deliver.
+        assert_eq!(quote(percent, 40, 0, 2, 2)[1], "You can afford 2 hints.");
+        assert_eq!(quote(percent, 40, 0, 0, 100)[1], "You can afford 2 hints.");
+
+        let total = rules(HintMode::Total, "7.5", 5);
+        assert_eq!(quote(total, 40, 2, 1, 100), ["You have 3 of 5 hints left."]);
+        let free = rules(HintMode::Percent, "0", 0);
+        assert_eq!(quote(free, 0, 9, 1, 100), ["Hints are free."]);
+    }
+
+    #[test]
+    fn a_hybrid_quote_lists_free_hints_and_works_off_the_excess_first() {
+        let r = rules(HintMode::Hybrid, "10", 2);
+        let quote = |earned, used| r.balance(earned, 100, used).quote(1, 100);
+        assert_eq!(
+            quote(25, 1)[1..],
+            [
+                "You can afford 1 hint. Check 5 more locations for another one.",
+                "You also have 2 of 2 free hints left.",
+            ]
+        );
+        // Two by points, two free and one too many, which costs 10 points extra.
+        assert_eq!(
+            quote(25, 5)[1],
+            "You can afford 0 hints. Check 15 more locations for another one."
+        );
     }
 
     #[test]

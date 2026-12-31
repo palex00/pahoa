@@ -2985,7 +2985,8 @@ impl Room {
     /// The hint settings in force for a slot, or the room's own for `None`.
     pub fn hint_rules(&self, key: Option<SlotKey>) -> HintRules {
         let overrides = key.and_then(|key| self.hint_overrides.get(&key));
-        self.options.hint_rules(overrides.copied().unwrap_or_default())
+        self.options
+            .hint_rules(overrides.copied().unwrap_or_default())
     }
 
     /// What a slot has left to spend on hints.

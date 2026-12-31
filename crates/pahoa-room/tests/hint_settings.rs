@@ -50,7 +50,12 @@ fn replies(sink: &Recorder, conn: ConnId, room: &Room) -> Vec<String> {
                     Some(PrintJsonType::AdminCommandResult | PrintJsonType::CommandResult)
                 ) =>
             {
-                Some(m.data.iter().filter_map(|part| part.text.as_deref()).collect())
+                Some(
+                    m.data
+                        .iter()
+                        .filter_map(|part| part.text.as_deref())
+                        .collect(),
+                )
             }
             _ => None,
         })
@@ -77,6 +82,25 @@ fn hint(room: &mut Room, conn: ConnId, slot: u32) -> String {
     let item = most_owed_item(room, slot).unwrap();
     let sink = say(room, conn, &format!("!hint {item}"));
     replies(&sink, conn, room).join("\n")
+}
+
+/// The hints `conn` was sent, as `(finding player, location, found)`.
+fn shown(sink: &Recorder, conn: ConnId, room: &Room) -> Vec<(u32, i64, bool)> {
+    sink.packets_for(conn, room)
+        .into_iter()
+        .filter_map(|p| match p {
+            ServerPacket::PrintJSON(m) if m.print_type == Some(PrintJsonType::Hint) => {
+                let item = m.item.unwrap();
+                Some((item.player, item.location, m.found.unwrap()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Check the location a hint points at.
+fn find(room: &mut Room, hint: (u32, i64, bool)) {
+    room.register_location_checks((0, hint.0), &[hint.1], &mut Recorder::default());
 }
 
 fn used(room: &Room, slot: u32) -> i64 {
@@ -115,7 +139,13 @@ fn total_mode_grants_exactly_that_many_hints_without_points() {
     let (mut room, conn, slot) = setup(options(HintMode::Total, "10", 2));
 
     let quote = say(&mut room, conn, "!hint");
-    assert_eq!(replies(&quote, conn, &room), ["You have 2 of 2 hints left."]);
+    assert_eq!(
+        replies(&quote, conn, &room),
+        [
+            "You have 2 of 2 hints left.",
+            "Use !hints to list your active hints."
+        ]
+    );
 
     hint(&mut room, conn, slot);
     hint(&mut room, conn, slot);
@@ -261,7 +291,10 @@ fn bad_arguments_change_nothing() {
         format!("/hint_total 1.5 {name}"),
     ] {
         let sink = say(&mut room, conn, &format!("!admin {command}"));
-        assert!(!replies(&sink, conn, &room).is_empty(), "{command} was silent");
+        assert!(
+            !replies(&sink, conn, &room).is_empty(),
+            "{command} was silent"
+        );
         assert!(!sink.dirty, "{command} took");
     }
     assert_eq!(admin(&mut room, conn, "/hint_settings").lines().count(), 1);
@@ -304,4 +337,28 @@ fn a_connecting_client_learns_its_own_cost_only_when_overrides_exist() {
 
     admin(&mut room, conn, &format!("/hint_cost 25 {name}"));
     assert_eq!(connect_updates(&mut room, 3)[0].hint_cost, Some(25));
+}
+
+#[test]
+fn hints_hides_found_ones_and_hints_all_does_not() {
+    if skip_without(FIXTURE) {
+        return;
+    }
+    let (mut room, conn, slot) = setup(options(HintMode::Total, "10", 2));
+    for command in ["!hints", "!hints_all"] {
+        let sink = say(&mut room, conn, command);
+        assert_eq!(replies(&sink, conn, &room).len(), 1, "{command}");
+    }
+
+    hint(&mut room, conn, slot);
+    hint(&mut room, conn, slot);
+    let sink = say(&mut room, conn, "!hints");
+    let active = shown(&sink, conn, &room);
+    assert_eq!(active.len(), 2);
+
+    find(&mut room, active[0]);
+    let sink = say(&mut room, conn, "!hints");
+    assert_eq!(shown(&sink, conn, &room), active[1..]);
+    let sink = say(&mut room, conn, "!hints_all");
+    assert_eq!(shown(&sink, conn, &room).len(), 2);
 }

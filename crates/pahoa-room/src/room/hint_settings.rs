@@ -162,7 +162,9 @@ impl Room {
             .filter(|key| self.slot_name(*key) == wanted)
             .collect();
         if found.is_empty() {
-            found = players().filter(|key| same(&self.slot_name(*key))).collect();
+            found = players()
+                .filter(|key| same(&self.slot_name(*key)))
+                .collect();
         }
         if found.is_empty() {
             found = players()

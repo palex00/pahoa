@@ -114,17 +114,7 @@ fn a_line_lands_exactly_as_a_clients_say_does() {
             "{line}: a sibling was told"
         );
 
-        let mut expected = private_lines(&said);
-        if line == "!hint" {
-            // Precollected hints come as a broadcast to the slot.
-            let hints = outcome.output.len() - expected.len();
-            assert!(
-                outcome.output[..hints]
-                    .iter()
-                    .all(|l| l.contains("[Hint]: "))
-            );
-            expected = [&outcome.output[..hints], &expected].concat();
-        }
+        let expected = private_lines(&said);
         assert_eq!(outcome.output, expected, "{line}");
     }
 }
