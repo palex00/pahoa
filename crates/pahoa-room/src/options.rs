@@ -453,6 +453,22 @@ mod tests {
     }
 
     #[test]
+    fn percent_mode_matches_the_reference_for_every_whole_cost() {
+        for percent in 0..=100u32 {
+            let r = rules(HintMode::Percent, &percent.to_string(), 0);
+            for total in [1usize, 7, 50, 131, 999, 4321] {
+                let cost = match percent {
+                    0 => 0,
+                    _ => ((f64::from(percent) * 0.01 * total as f64) as i64).max(1),
+                };
+                let b = r.balance(30, total, 2);
+                assert_eq!((b.cost, b.points), (cost, 30 - 2 * cost));
+                assert_eq!((r.wire_cost(), b.wire_points()), (percent, b.points));
+            }
+        }
+    }
+
+    #[test]
     fn a_cost_reads_back_as_it_was_written() {
         for (text, shown) in [
             ("10", "10"),

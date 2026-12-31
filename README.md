@@ -1097,6 +1097,10 @@ warns about anything it recognized but could not use.
 | `total` | `hint_total` hints for the whole game; points are ignored |
 | `hybrid` | points first, then `hint_total` free hints |
 
+`percent` is the default, and Archipelago seeds know nothing of the other modes.
+A seed therefore plays as it always did, at its own `hint_cost` when the room is
+started with `--use-embedded-options`.
+
 Each slot has one count of hints used, shared by all modes. Switching modes
 charges that count under the new rules, so it neither refills nor forgets hints.
 Hints an administrator grants with `force` are not counted.

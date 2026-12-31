@@ -1070,6 +1070,25 @@ mod tests {
     }
 
     #[test]
+    fn an_archipelago_seed_plays_in_percent_mode_at_its_own_cost() {
+        for percent in [0u32, 5, 10, 20, 100] {
+            let mut o = RoomOptions::default();
+            let seed = dict(&[("hint_cost", PyObj::Int(i64::from(percent)))]);
+            embed(&mut o, Some(&seed));
+            assert_eq!(o.hint_cost, percent.into());
+            assert_eq!(o.hint_mode, pahoa_room::HintMode::Percent);
+            assert_eq!(o.hint_total, 0);
+        }
+    }
+
+    #[test]
+    fn a_seed_may_carry_a_fractional_hint_cost() {
+        let mut o = RoomOptions::default();
+        embed(&mut o, Some(&dict(&[("hint_cost", PyObj::Float(7.5))])));
+        assert_eq!(o.hint_cost, "7.5".parse().unwrap());
+    }
+
+    #[test]
     fn a_seed_without_server_options_changes_nothing() {
         let mut o = RoomOptions {
             hint_cost: 7.into(),
