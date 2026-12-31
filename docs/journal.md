@@ -20,12 +20,13 @@ Every line has a `type`, and a reader is expected to dispatch on it and ignore w
 | `collect` | a slot's items were pulled in from other worlds | `slot`, `player`, `trigger`, `items` |
 | `admin` | any mutating admin-API command except `say` and `chat`, which leave a `chat` record | `command`, `slot`, `detail` |
 | `cheat` | `!getitem` conjured an item | `slot`, `item_name` |
-| `hints` | hints were granted | `granted`, `cost`, `points_before`, `points_after` |
+| `hints` | hints were granted | `granted`, `cost`, `points_before`, `points_after`; outside percent mode also `hints_left_before`, `hints_left_after` |
 | `chat` | anything said in the room, by a player or by the server | `slot` (null for the server), `text` |
 | `deathlink` | a `Bounce` tagged DeathLink | `slot`, `cause`, `source`, `recipients` |
 | `traplink` | a `Bounce` tagged TrapLink | `slot`, `trap_name`, `source`, `recipients` |
 | `options` | room start, and after any option change | every option, plus `password_mode` |
 | `option_changed` | `!admin /option` | `option`, `value` |
+| `slot_option_changed` | one slot's hint setting changed | `slot`, `player`, `option`, `value` (null when it follows the room again) |
 | `slot_password_changed` | the admin API set or cleared one | `slot`, `set` |
 | `gap` | the writer had to drop records | `dropped` |
 

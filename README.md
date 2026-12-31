@@ -1061,7 +1061,9 @@ flag the save overruled and both values. To actually change one, use `!admin
 |---|---|---|
 | `--password <pw>` | none | Required from every client on connect |
 | `--server-password <pw>` | none | Enables `!admin login`; unset refuses it outright |
-| `--hint-cost <percent>` | `10` | Hint price as a percentage of a slot's own location count; `0` makes hints free |
+| `--hint-cost <percent>` | `10` | Hint price as a percentage of a slot's own location count, with up to two decimals; `0` makes hints free |
+| `--hint-mode <mode>` | `percent` | `percent`, `total`, `hybrid`; see [Hint settings](#hint-settings) |
+| `--hint-total <n>` | `0` | Hints per slot in `total` mode, or free hints per slot in `hybrid` mode |
 | `--location-check-points <n>` | `1` | Points earned per check |
 | `--release-mode <mode>` | `auto` | `auto`, `enabled`, `disabled`, `goal`, `auto-enabled` |
 | `--collect-mode <mode>` | `auto` | as `--release-mode` |
@@ -1086,6 +1088,38 @@ all four set
 `collect_mode: disabled` against a default of `auto`, and their `hint_cost`
 values are 5 and 20 against a default of 10. The room prints what it took, and
 warns about anything it recognized but could not use.
+
+### Hint settings
+
+| mode | how a slot pays for hints |
+|---|---|
+| `percent` | points, at `hint_cost` percent of its locations per hint |
+| `total` | `hint_total` hints for the whole game; points are ignored |
+| `hybrid` | points first, then `hint_total` free hints |
+
+Each slot has one count of hints used, shared by all modes. Switching modes
+charges that count under the new rules, so it neither refills nor forgets hints.
+Hints an administrator grants with `force` are not counted.
+
+An `!admin` session can change these for the room or for one slot:
+
+| command | |
+|---|---|
+| `/hint_mode <mode> [slot name]` | Set the mode |
+| `/hint_cost <percent> [slot name]` | Set the price |
+| `/hint_total <n> [slot name]` | Set the number of hints |
+| `/hint_mode reset <slot name>` | Make one setting follow the room again; also for `/hint_cost` and `/hint_total`, and `default` works too |
+| `/hint_reset <slot name>` | Make all of a slot's settings follow the room again |
+| `/hint_reset_all` | Do that for every slot |
+| `/hint_settings` | List the room's settings and every slot with its own |
+
+Each setting is overridden separately, so a slot can have its own cost and still
+follow the room's mode. Slot names may contain spaces.
+
+The protocol has no notion of any of this, so clients get an approximation:
+`hint_cost` is rounded up to a whole percentage, and `hint_points` is adjusted in
+`total` and `hybrid` mode so that dividing it by the price gives the number of
+hints left. `!hint` reports the real numbers.
 
 ### Inspecting
 
