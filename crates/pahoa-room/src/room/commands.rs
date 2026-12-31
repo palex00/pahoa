@@ -138,6 +138,11 @@ const HELP: &[(&str, &str, &str)] = &[
          you can rerun the command to get more in that case.\n    \
          Without an item name, shows what a hint costs and what you can afford.",
     ),
+    (
+        "hint_show",
+        "item_name ",
+        "Show the hints you already have for an item, without using one",
+    ),
     ("hints", "", "List your hints that have not been found yet"),
     (
         "hints_all",
@@ -159,7 +164,14 @@ const HELP: &[(&str, &str, &str)] = &[
 fn takes_raw_argument(name: &str) -> bool {
     matches!(
         name,
-        "admin" | "missing" | "checked" | "alias" | "getitem" | "hint" | "hint_location"
+        "admin"
+            | "missing"
+            | "checked"
+            | "alias"
+            | "getitem"
+            | "hint"
+            | "hint_location"
+            | "hint_show"
     )
 }
 
@@ -272,6 +284,7 @@ impl Room {
             "getitem" => self.cmd_getitem(caller, argument, out),
             "hint" => self.cmd_hint(caller, argument, false, out),
             "hint_location" => self.cmd_hint(caller, argument, true, out),
+            "hint_show" => self.cmd_hint_show(caller, argument, out),
             _ => self.unknown_command(caller, name, out),
         }
     }
@@ -1232,72 +1245,25 @@ impl Room {
             return;
         }
 
-        let game = self.slot_game(slot);
-        let Some(names) = self.datapackage.get(&game) else {
+        let (candidates, subject) = match self.find_hintables(key, input, for_location) {
+            Ok(found) => found,
+            Err(refusal) => {
+                self.notify(caller, refusal, out);
+                return;
+            }
+        };
+        if self
+            .datapackage
+            .get(&self.slot_game(slot))
+            .is_some_and(|names| !names.is_hintable(&subject))
+        {
             self.notify(
                 caller,
-                "Can't look up item/location for unknown game. Hint for ID instead.".to_string(),
+                format!("Sorry, \"{subject}\" is marked as non-hintable."),
                 out,
             );
             return;
-        };
-
-        // What was asked for, and whether it is hintable at all.
-        let (candidates, subject) = if input.chars().all(|c| c.is_numeric()) {
-            // An id, used directly. An id the game does not know still
-            // resolves, to the "Unknown item (ID:…)" placeholder, which the
-            // blacklist will never contain, so it falls through to a lookup
-            // that finds nothing.
-            let Ok(id) = input.parse::<i64>() else {
-                self.notify(caller, format!("{input} is not a usable id."), out);
-                return;
-            };
-            let name = if for_location {
-                names.location_name(id)
-            } else {
-                names.item_name(id)
-            };
-            if !names.is_hintable(&name) {
-                self.notify(
-                    caller,
-                    format!("Sorry, \"{name}\" is marked as non-hintable."),
-                    out,
-                );
-                return;
-            }
-            (self.collect_hints_by_id(key, id, for_location), name)
-        } else {
-            let pool = if for_location {
-                names.location_and_group_names()
-            } else {
-                names.item_and_group_names()
-            };
-            let Some(matched) = fuzzy::intended(input, &pool) else {
-                self.notify(
-                    caller,
-                    "Can't look up item/location for unknown game. Hint for ID instead."
-                        .to_string(),
-                    out,
-                );
-                return;
-            };
-            let name = match &matched {
-                fuzzy::Match::Accepted { name, .. } => name.clone(),
-                fuzzy::Match::Rejected { message, .. } => {
-                    self.notify(caller, message.clone(), out);
-                    return;
-                }
-            };
-            if !names.is_hintable(&name) {
-                self.notify(
-                    caller,
-                    format!("Sorry, \"{name}\" is marked as non-hintable."),
-                    out,
-                );
-                return;
-            }
-            (self.collect_hints_by_name(key, &name, for_location), name)
-        };
+        }
 
         if candidates.is_empty() {
             let text = if funds.can_afford() {
@@ -1315,6 +1281,76 @@ impl Room {
         }
 
         self.pay_for_hints(Some(caller), key, candidates, out);
+    }
+
+    /// Resolve what a player typed to a name and every hint it could mean.
+    fn find_hintables(
+        &self,
+        key: SlotKey,
+        input: &str,
+        for_location: bool,
+    ) -> Result<(Vec<Hint>, String), String> {
+        const UNKNOWN_GAME: &str =
+            "Can't look up item/location for unknown game. Hint for ID instead.";
+        let names = self
+            .datapackage
+            .get(&self.slot_game(key.1))
+            .ok_or(UNKNOWN_GAME)?;
+
+        if input.chars().all(|c| c.is_numeric()) {
+            // An id the game does not know resolves to the "Unknown item
+            // (ID:…)" placeholder and matches nothing.
+            let id = input
+                .parse::<i64>()
+                .map_err(|_| format!("{input} is not a usable id."))?;
+            let name = if for_location {
+                names.location_name(id)
+            } else {
+                names.item_name(id)
+            };
+            return Ok((self.collect_hints_by_id(key, id, for_location), name));
+        }
+
+        let pool = if for_location {
+            names.location_and_group_names()
+        } else {
+            names.item_and_group_names()
+        };
+        match fuzzy::intended(input, &pool).ok_or(UNKNOWN_GAME)? {
+            fuzzy::Match::Accepted { name, .. } => {
+                Ok((self.collect_hints_by_name(key, &name, for_location), name))
+            }
+            fuzzy::Match::Rejected { message, .. } => Err(message),
+        }
+    }
+
+    /// `!hint_show`: the slot's existing hints for one item, for free.
+    fn cmd_hint_show(&self, caller: Caller<'_>, input: &str, out: &mut dyn EffectSink) {
+        let Some(key) = self.slot_of(caller) else {
+            return;
+        };
+        if input.is_empty() {
+            self.notify(caller, "Usage: !hint_show <item name>".to_string(), out);
+            return;
+        }
+        let (candidates, name) = match self.find_hintables(key, input, false) {
+            Ok(found) => found,
+            Err(refusal) => {
+                self.notify(caller, refusal, out);
+                return;
+            }
+        };
+        // Candidates include copies never hinted; showing those would be a free hint.
+        let hints: Vec<Hint> = candidates
+            .iter()
+            .filter_map(|c| self.hints.find(key, c.finding_player, c.location))
+            .cloned()
+            .collect();
+        if hints.is_empty() {
+            self.notify(caller, format!("You have no hints for \"{name}\"."), out);
+            return;
+        }
+        self.list_hints(caller, key, hints, out);
     }
 
     /// `!hints` and `!hints_all`, which the reference does not have.
@@ -1789,6 +1825,7 @@ mod tests {
         for cmd in [
             "hint",
             "hint_location",
+            "hint_show",
             "getitem",
             "alias",
             "missing",

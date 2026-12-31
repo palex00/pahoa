@@ -362,3 +362,40 @@ fn hints_hides_found_ones_and_hints_all_does_not() {
     let sink = say(&mut room, conn, "!hints_all");
     assert_eq!(shown(&sink, conn, &room).len(), 2);
 }
+
+#[test]
+fn hint_show_lists_existing_hints_and_gives_nothing_away() {
+    if skip_without(FIXTURE) {
+        return;
+    }
+    let (mut room, conn, slot) = setup(options(HintMode::Total, "10", 5));
+    let item = most_owed_item(&room, slot).unwrap();
+    let show = format!("!hint_show {item}");
+
+    let sink = say(&mut room, conn, &show);
+    assert!(shown(&sink, conn, &room).is_empty());
+    assert_eq!(
+        replies(&sink, conn, &room),
+        [format!("You have no hints for \"{item}\".")]
+    );
+
+    hint(&mut room, conn, slot);
+    hint(&mut room, conn, slot);
+    let sink = say(&mut room, conn, &show);
+    let hints = shown(&sink, conn, &room);
+    assert_eq!(hints.len(), 2);
+    find(&mut room, hints[0]);
+
+    let finder = room.multidata().slot_info[&hints[1].0].clone();
+    let other = join(&mut room, 2, &finder.name, &finder.game, 0b111);
+    let stored = room.hints_for((0, slot)).len();
+    let sink = say(&mut room, conn, &show);
+    let mut found: Vec<bool> = shown(&sink, conn, &room).iter().map(|h| h.2).collect();
+    found.sort_unstable();
+    assert_eq!(found, [false, true]);
+    if hints[1].0 != slot {
+        assert!(shown(&sink, other, &room).is_empty());
+    }
+    assert_eq!(used(&room, slot), 2);
+    assert_eq!(room.hints_for((0, slot)).len(), stored);
+}
