@@ -423,7 +423,7 @@ fn a_paid_hint_journals_the_balance_either_side() {
         data.clone(),
         RoomOptions {
             location_check_points: 50,
-            hint_cost: 5,
+            hint_cost: 5.into(),
             ..Default::default()
         },
     );

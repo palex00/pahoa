@@ -363,7 +363,7 @@ async fn status_reports_the_room() {
 async fn status_reports_the_options_the_room_is_actually_running() {
     let server = Server::start(
         room(RoomOptions {
-            hint_cost: 7,
+            hint_cost: 7.into(),
             location_check_points: 3,
             release_mode: pahoa_proto::types::Permission::Goal,
             server_password: Some("not-for-this-document".to_string()),

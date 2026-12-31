@@ -5,7 +5,7 @@ use pahoa_net::actor::SaveConfig;
 use pahoa_net::{NetConfig, SaveStore, Server, build_runtime};
 use pahoa_pickle::PyObj;
 use pahoa_proto::Permission;
-use pahoa_room::{Room, RoomOptions, Snapshot};
+use pahoa_room::{HintCost, Room, RoomOptions, Snapshot};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -704,7 +704,7 @@ fn apply_embedded(
                     format!("server_password={}", shown(&options.server_password))
                 })
             }
-            "hint_cost" => count(raw).map(|v| {
+            "hint_cost" => hint_cost(raw).map(|v| {
                 options.hint_cost = v;
                 format!("hint_cost={v}")
             }),
@@ -775,6 +775,13 @@ fn text(v: &PyObj) -> Option<Option<String>> {
 /// operator may well paste somewhere.
 fn shown(v: &Option<String>) -> &'static str {
     if v.is_some() { "set" } else { "none" }
+}
+
+fn hint_cost(v: &PyObj) -> Option<HintCost> {
+    match v {
+        PyObj::Float(f) => f.to_string().parse().ok(),
+        _ => count(v).map(HintCost::from),
+    }
 }
 
 fn count(v: &PyObj) -> Option<u32> {
@@ -907,7 +914,7 @@ mod tests {
             ])),
         );
 
-        assert_eq!(o.hint_cost, 20);
+        assert_eq!(o.hint_cost, 20.into());
         assert_eq!(o.location_check_points, 1);
         assert_eq!(o.release_mode, Permission::Auto);
         assert_eq!(o.collect_mode, Permission::Disabled);
@@ -921,7 +928,7 @@ mod tests {
     #[test]
     fn the_seed_overrides_the_command_line() {
         let mut o = RoomOptions {
-            hint_cost: 5,
+            hint_cost: 5.into(),
             password: Some("from-the-flag".to_string()),
             ..Default::default()
         };
@@ -932,7 +939,7 @@ mod tests {
                 ("password", s("from-the-seed")),
             ])),
         );
-        assert_eq!(o.hint_cost, 20);
+        assert_eq!(o.hint_cost, 20.into());
         assert_eq!(o.password.as_deref(), Some("from-the-seed"));
     }
 
@@ -969,7 +976,7 @@ mod tests {
             Some("admin-from-the-environment")
         );
         // Non-secret options are unaffected: the seed still wins those.
-        assert_eq!(o.hint_cost, 20);
+        assert_eq!(o.hint_cost, 20.into());
     }
 
     /// A seed carrying a room-wide password must not quietly re-enable that
@@ -999,11 +1006,11 @@ mod tests {
     #[test]
     fn options_the_seed_omits_keep_their_command_line_value() {
         let mut o = RoomOptions {
-            hint_cost: 5,
+            hint_cost: 5.into(),
             ..Default::default()
         };
         embed(&mut o, Some(&dict(&[("release_mode", s("goal"))])));
-        assert_eq!(o.hint_cost, 5);
+        assert_eq!(o.hint_cost, 5.into());
         assert_eq!(o.release_mode, Permission::Goal);
     }
 
@@ -1055,11 +1062,11 @@ mod tests {
     #[test]
     fn a_seed_without_server_options_changes_nothing() {
         let mut o = RoomOptions {
-            hint_cost: 7,
+            hint_cost: 7.into(),
             ..Default::default()
         };
         embed(&mut o, None);
-        assert_eq!(o.hint_cost, 7);
+        assert_eq!(o.hint_cost, 7.into());
     }
 
     // --- a restored save overruling a flag -------------------------------
@@ -1067,12 +1074,12 @@ mod tests {
     #[test]
     fn a_save_overruling_a_flag_that_was_given_is_reported() {
         let asked = RoomOptions {
-            hint_cost: 99,
+            hint_cost: 99.into(),
             release_mode: Permission::Disabled,
             ..Default::default()
         };
         let restored = RoomOptions {
-            hint_cost: 15,
+            hint_cost: 15.into(),
             release_mode: Permission::Enabled,
             ..Default::default()
         };
@@ -1095,7 +1102,7 @@ mod tests {
     fn a_flag_that_was_not_given_is_not_reported() {
         let asked = RoomOptions::default();
         let restored = RoomOptions {
-            hint_cost: 15,
+            hint_cost: 15.into(),
             ..Default::default()
         };
         assert!(
@@ -1107,7 +1114,7 @@ mod tests {
     #[test]
     fn a_flag_the_save_agrees_with_is_not_reported() {
         let same = RoomOptions {
-            hint_cost: 15,
+            hint_cost: 15.into(),
             ..Default::default()
         };
         assert!(overruled_options(&["--hint-cost"], &same, &same).is_empty());

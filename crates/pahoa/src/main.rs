@@ -17,7 +17,7 @@ use pahoa_net::{
     DEFAULT_SHARD_QUEUE_DEPTH as MIN_SHARD_QUEUE_DEPTH, MAX_SHARD_QUEUE_DEPTH, MAX_SHARDS,
 };
 use pahoa_proto::Permission;
-use pahoa_room::RoomOptions;
+use pahoa_room::{HintCost, RoomOptions};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -106,7 +106,8 @@ ROOM OPTIONS
     --password <pw>              Required from every client on connect
     --server-password <pw>       Enables !admin login; unset refuses it outright
     --hint-cost <percent>        Hint price, as a percentage of a slot's own
-                                 location count (default 10; 0 makes hints free)
+                                 location count (default 10; 0 makes hints free;
+                                 up to two decimals, such as 7.5)
     --location-check-points <n>  Points earned per check (default 1)
     --release-mode <mode>        auto, enabled, disabled, goal, auto-enabled
                                  (default auto)
@@ -284,7 +285,7 @@ fn serve_command(argv: &[String]) -> Result<(), String> {
     // Without the secrets: `serve::run` applies those over the top, so that the
     // seed's embedded options land between argv and the environment.
     let mut options = RoomOptions::default();
-    if let Some(v) = args.number::<u32>("--hint-cost")? {
+    if let Some(v) = args.number::<HintCost>("--hint-cost")? {
         options.hint_cost = v;
     }
     if let Some(v) = args.number::<u32>("--location-check-points")? {

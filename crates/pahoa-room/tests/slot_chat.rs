@@ -37,7 +37,7 @@ fn empty_room(options: RoomOptions) -> Option<(Room, u32, String, String)> {
 
 fn cheap_hints() -> RoomOptions {
     RoomOptions {
-        hint_cost: 0,
+        hint_cost: 0.into(),
         ..Default::default()
     }
 }

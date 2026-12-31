@@ -62,7 +62,7 @@ pub struct DataStore {
 /// disclosing a secret to anything that reads a status document.
 #[derive(Debug, Clone)]
 pub struct Options {
-    pub hint_cost: u32,
+    pub hint_cost: pahoa_room::HintCost,
     pub location_check_points: u32,
     pub release_mode: &'static str,
     pub collect_mode: &'static str,
@@ -195,7 +195,7 @@ pub fn document(
         },
 
         "options": {
-            "hint_cost": live.options.hint_cost,
+            "hint_cost": live.options.hint_cost.to_json(),
             "location_check_points": live.options.location_check_points,
             "release_mode": live.options.release_mode,
             "collect_mode": live.options.collect_mode,

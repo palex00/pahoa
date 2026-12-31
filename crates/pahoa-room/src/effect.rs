@@ -505,7 +505,7 @@ impl JournalEvent {
             "options",
             serde_json::json!({
                 "at": at,
-                "hint_cost": options.hint_cost,
+                "hint_cost": options.hint_cost.to_json(),
                 "location_check_points": options.location_check_points,
                 "release_mode": options.release_mode.as_text(),
                 "collect_mode": options.collect_mode.as_text(),

@@ -24,7 +24,7 @@ fn played_room() -> (Room, u32, String, String) {
     let mut room = room_for(
         data.clone(),
         RoomOptions {
-            hint_cost: 0,
+            hint_cost: 0.into(),
             ..Default::default()
         },
     );
@@ -188,7 +188,7 @@ fn the_hint_prng_resumes_where_it_left_off() {
     let mut untouched = room_for(
         load(FIXTURE).unwrap(),
         RoomOptions {
-            hint_cost: 0,
+            hint_cost: 0.into(),
             ..Default::default()
         },
     );
@@ -268,7 +268,7 @@ fn options_survive_a_restart() {
     let room = room_for(
         data,
         RoomOptions {
-            hint_cost: 42,
+            hint_cost: 42.into(),
             location_check_points: 7,
             release_mode: pahoa_proto::Permission::AutoEnabled,
             collect_mode: pahoa_proto::Permission::Goal,
@@ -280,7 +280,7 @@ fn options_survive_a_restart() {
 
     let restored = reload(&room.snapshot().encode(true));
     let o = &restored.options;
-    assert_eq!(o.hint_cost, 42);
+    assert_eq!(o.hint_cost, 42.into());
     assert_eq!(o.location_check_points, 7);
     assert_eq!(o.release_mode, pahoa_proto::Permission::AutoEnabled);
     assert_eq!(o.collect_mode, pahoa_proto::Permission::Goal);

@@ -6,6 +6,241 @@
 
 use pahoa_proto::Permission;
 use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
+
+/// A hint price in percent, held in exact hundredths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HintCost(u64);
+
+impl HintCost {
+    pub fn hundredths(self) -> u64 {
+        self.0
+    }
+
+    /// `None` above what [`FromStr`] can produce.
+    pub fn from_hundredths(hundredths: u64) -> Option<Self> {
+        (hundredths / 100 <= u64::from(u32::MAX)).then_some(Self(hundredths))
+    }
+
+    /// The point cost of one hint for a slot with `total_locations`.
+    ///
+    /// `max(1, int(hint_cost * 0.01 * total))`, or 0 when hints are free
+    /// (`MultiServer.py:729-732`). Whole percentages keep that float formula,
+    /// rounding quirks included; fractions have no reference and are exact.
+    pub fn for_locations(self, total_locations: usize) -> i64 {
+        if self.0 == 0 {
+            return 0;
+        }
+        let raw = if self.0.is_multiple_of(100) {
+            ((self.0 / 100) as f64 * 0.01 * total_locations as f64) as i64
+        } else {
+            let exact = u128::from(self.0) * total_locations as u128 / 10_000;
+            i64::try_from(exact).unwrap_or(i64::MAX)
+        };
+        raw.max(1)
+    }
+
+    /// The value clients are told. The protocol field is an int, so fractions
+    /// round up: a client may overestimate a price but never underestimate it.
+    pub fn wire(self) -> u32 {
+        u32::try_from(self.0.div_ceil(100)).unwrap_or(u32::MAX)
+    }
+
+    /// A JSON number, still an integer for whole percentages.
+    pub fn to_json(self) -> serde_json::Value {
+        if self.0.is_multiple_of(100) {
+            (self.0 / 100).into()
+        } else {
+            (self.0 as f64 / 100.0).into()
+        }
+    }
+}
+
+impl From<u32> for HintCost {
+    fn from(percent: u32) -> Self {
+        Self(u64::from(percent) * 100)
+    }
+}
+
+impl fmt::Display for HintCost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (whole, fraction) = (self.0 / 100, self.0 % 100);
+        match fraction {
+            0 => write!(f, "{whole}"),
+            n if n % 10 == 0 => write!(f, "{whole}.{}", n / 10),
+            n => write!(f, "{whole}.{n:02}"),
+        }
+    }
+}
+
+impl FromStr for HintCost {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let parse = || {
+            let number = text.strip_suffix('%').unwrap_or(text);
+            let (whole, fraction) = number.split_once('.').unwrap_or((number, "0"));
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            if !digits(whole) || !digits(fraction) || fraction.len() > 2 {
+                return None;
+            }
+            let whole: u32 = whole.parse().ok()?;
+            let hundredths: u64 = format!("{fraction:0<2}").parse().ok()?;
+            Some(Self(u64::from(whole) * 100 + hundredths))
+        };
+        parse().ok_or_else(|| {
+            format!("Could not read '{text}' as a percentage with at most two decimals.")
+        })
+    }
+}
+
+/// How a slot pays for hints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HintMode {
+    /// Points, at a percentage of the slot's locations. The reference's rule.
+    #[default]
+    Percent,
+    /// A fixed number of hints for the whole game; points are ignored.
+    Total,
+    /// Points first, then a fixed number of free hints.
+    Hybrid,
+}
+
+impl HintMode {
+    pub const ALL: [Self; 3] = [Self::Percent, Self::Total, Self::Hybrid];
+
+    pub fn as_text(self) -> &'static str {
+        match self {
+            Self::Percent => "percent",
+            Self::Total => "total",
+            Self::Hybrid => "hybrid",
+        }
+    }
+}
+
+impl FromStr for HintMode {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.as_text().eq_ignore_ascii_case(text))
+            .ok_or_else(|| {
+                format!("Unrecognized hint_mode value '{text}', known: percent, total, hybrid")
+            })
+    }
+}
+
+/// One slot's deviations from the room's hint settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HintOverrides {
+    pub mode: Option<HintMode>,
+    pub cost: Option<HintCost>,
+    pub total: Option<u32>,
+}
+
+impl HintOverrides {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The hint settings in force for one slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HintRules {
+    pub mode: HintMode,
+    pub cost: HintCost,
+    pub total: u32,
+}
+
+impl HintRules {
+    /// What a slot can still spend, given every hint it has bought so far.
+    ///
+    /// `used` is one count across all modes, so switching mode never refills
+    /// or forgets anything.
+    pub fn balance(&self, earned: i64, total_locations: usize, used: i64) -> HintBalance {
+        let cost = self.cost.for_locations(total_locations);
+        let total = i64::from(self.total);
+        let (points, hints_left) = match self.mode {
+            HintMode::Percent => (earned - cost * used, 0),
+            HintMode::Total => (earned, (total - used).max(0)),
+            HintMode::Hybrid if cost == 0 => (earned, total),
+            HintMode::Hybrid => {
+                let by_points = used.min(earned / cost);
+                (
+                    earned - cost * by_points,
+                    (total - (used - by_points)).clamp(0, total),
+                )
+            }
+        };
+        HintBalance {
+            rules: *self,
+            total_locations,
+            cost,
+            points,
+            hints_left,
+        }
+    }
+
+    /// `hint_cost` as clients should see it. In total mode it is 1, the
+    /// cheapest price that does not read as "free".
+    pub fn wire_cost(&self) -> u32 {
+        match self.mode {
+            HintMode::Total => 1,
+            HintMode::Percent | HintMode::Hybrid => self.cost.wire(),
+        }
+    }
+}
+
+impl fmt::Display for HintRules {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { mode, cost, total } = self;
+        match mode {
+            HintMode::Percent => write!(f, "percent mode, {cost}% per hint"),
+            HintMode::Total => write!(f, "total mode, {total} hint(s)"),
+            HintMode::Hybrid => {
+                write!(f, "hybrid mode, {cost}% per hint plus {total} free hint(s)")
+            }
+        }
+    }
+}
+
+/// A slot's hint funds at one moment. See [`HintRules::balance`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HintBalance {
+    pub rules: HintRules,
+    total_locations: usize,
+    /// Points per hint. Meaningless in total mode.
+    pub cost: i64,
+    pub points: i64,
+    /// Hints left that cost no points. Always 0 in percent mode.
+    pub hints_left: i64,
+}
+
+impl HintBalance {
+    pub fn unlimited(&self) -> bool {
+        self.rules.mode != HintMode::Total && self.cost == 0
+    }
+
+    pub fn can_afford(&self) -> bool {
+        let by_points = self.rules.mode != HintMode::Total && self.points >= self.cost;
+        by_points || self.hints_left > 0
+    }
+
+    /// `hint_points` as clients should see it.
+    ///
+    /// Clients only know points and a percentage, so hints that cost no points
+    /// are converted at the price the client will compute for itself.
+    pub fn wire_points(&self) -> i64 {
+        let price = HintCost::from(self.rules.wire_cost()).for_locations(self.total_locations);
+        match self.rules.mode {
+            HintMode::Percent => self.points,
+            HintMode::Total => self.hints_left * price,
+            HintMode::Hybrid => self.points + self.hints_left * price,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct RoomOptions {
@@ -40,7 +275,10 @@ pub struct RoomOptions {
     pub server_password: Option<String>,
     /// Hint price as a *percentage* of a slot's total locations, not an
     /// absolute cost. Zero makes hints free.
-    pub hint_cost: u32,
+    pub hint_cost: HintCost,
+    pub hint_mode: HintMode,
+    /// Hints per slot in total mode, or free hints per slot in hybrid mode.
+    pub hint_total: u32,
     pub location_check_points: u32,
     pub release_mode: Permission,
     pub collect_mode: Permission,
@@ -59,7 +297,9 @@ impl Default for RoomOptions {
             password: None,
             slot_passwords: None,
             server_password: None,
-            hint_cost: 10,
+            hint_cost: 10.into(),
+            hint_mode: HintMode::Percent,
+            hint_total: 0,
             location_check_points: 1,
             release_mode: Permission::Auto,
             collect_mode: Permission::Auto,
@@ -73,17 +313,18 @@ impl Default for RoomOptions {
 }
 
 impl RoomOptions {
-    /// The absolute point cost of one hint for a slot with `total_locations`.
-    ///
-    /// `max(1, int(hint_cost * 0.01 * total))`, or 0 when hints are free
-    /// (`MultiServer.py:729-732`). The `max(1, …)` matters: without it a small
-    /// world would round down to a free hint.
+    /// The room-wide point cost of one hint for a slot with `total_locations`.
     pub fn hint_cost_for(&self, total_locations: usize) -> i64 {
-        if self.hint_cost == 0 {
-            return 0;
+        self.hint_cost.for_locations(total_locations)
+    }
+
+    /// The room's hint settings with one slot's overrides applied.
+    pub fn hint_rules(&self, overrides: HintOverrides) -> HintRules {
+        HintRules {
+            mode: overrides.mode.unwrap_or(self.hint_mode),
+            cost: overrides.cost.unwrap_or(self.hint_cost),
+            total: overrides.total.unwrap_or(self.hint_total),
         }
-        let raw = (self.hint_cost as f64 * 0.01 * total_locations as f64) as i64;
-        raw.max(1)
     }
 }
 
@@ -94,7 +335,7 @@ mod tests {
     #[test]
     fn hint_cost_is_a_percentage_with_a_floor_of_one() {
         let o = RoomOptions {
-            hint_cost: 10,
+            hint_cost: 10.into(),
             ..Default::default()
         };
         assert_eq!(o.hint_cost_for(1000), 100);
@@ -108,10 +349,117 @@ mod tests {
     #[test]
     fn zero_hint_cost_means_free() {
         let o = RoomOptions {
-            hint_cost: 0,
+            hint_cost: 0.into(),
             ..Default::default()
         };
         assert_eq!(o.hint_cost_for(1000), 0);
         assert_eq!(o.hint_cost_for(1), 0);
+    }
+
+    fn cost(text: &str) -> HintCost {
+        text.parse().unwrap()
+    }
+
+    fn rules(mode: HintMode, percent: &str, total: u32) -> HintRules {
+        HintRules {
+            mode,
+            cost: cost(percent),
+            total,
+        }
+    }
+
+    #[test]
+    fn a_fractional_cost_is_exact_and_truncates() {
+        assert_eq!(cost("7.5").for_locations(200), 15);
+        assert_eq!(cost("7.5").for_locations(100), 7);
+        assert_eq!(cost("0.25").for_locations(400), 1);
+        assert_eq!(cost("0.01").for_locations(10), 1);
+    }
+
+    #[test]
+    fn a_whole_cost_keeps_the_reference_float_rounding() {
+        // `int(29 * 0.01 * 100)` is 28 in Python.
+        assert_eq!(cost("29").for_locations(100), 28);
+        assert_eq!(cost("29.0").for_locations(100), 28);
+    }
+
+    #[test]
+    fn a_cost_reads_back_as_it_was_written() {
+        for (text, shown) in [
+            ("10", "10"),
+            ("7.5", "7.5"),
+            ("7.50%", "7.5"),
+            ("7.05", "7.05"),
+            ("0.25", "0.25"),
+        ] {
+            assert_eq!(cost(text).to_string(), shown);
+            assert_eq!(cost(text).to_json().to_string(), shown);
+        }
+        for bad in ["", "-5", "7.555", "7.", ".5", "1e3", "NaN", "4294967296"] {
+            assert!(bad.parse::<HintCost>().is_err(), "{bad:?} parsed");
+        }
+    }
+
+    #[test]
+    fn clients_are_told_a_fraction_rounded_up() {
+        assert_eq!(cost("7.5").wire(), 8);
+        assert_eq!(cost("0.01").wire(), 1);
+        assert_eq!(cost("10").wire(), 10);
+        assert_eq!(cost("0").wire(), 0);
+    }
+
+    #[test]
+    fn total_mode_counts_every_hint_and_ignores_points() {
+        let r = rules(HintMode::Total, "0", 5);
+        assert_eq!(r.balance(1000, 100, 3).hints_left, 2);
+        assert!(!r.balance(1000, 100, 5).can_afford());
+        assert_eq!(r.balance(1000, 100, 9).hints_left, 0);
+        assert!(!r.balance(0, 100, 0).unlimited());
+    }
+
+    #[test]
+    fn hybrid_mode_spends_points_before_free_hints() {
+        let r = rules(HintMode::Hybrid, "10", 2);
+        let funds = |earned, used| {
+            let b = r.balance(earned, 100, used);
+            (b.points, b.hints_left)
+        };
+        assert_eq!(funds(15, 0), (15, 2));
+        assert_eq!(funds(15, 1), (5, 2));
+        assert_eq!(funds(15, 2), (5, 1));
+        assert_eq!(funds(15, 3), (5, 0));
+        assert!(!r.balance(15, 100, 3).can_afford());
+        // More hints used than the settings now allow: earned points pay off
+        // the excess before they buy anything.
+        assert_eq!(funds(25, 5), (5, 0));
+        assert!(!r.balance(50, 100, 7).can_afford());
+        assert!(r.balance(60, 100, 7).can_afford());
+    }
+
+    #[test]
+    fn clients_compute_the_right_number_of_hints() {
+        for (r, earned, used, hints) in [
+            (rules(HintMode::Percent, "10", 9), 120, 1, 1),
+            (rules(HintMode::Total, "10", 5), 1000, 2, 3),
+            (rules(HintMode::Hybrid, "10", 4), 120, 3, 3),
+        ] {
+            let balance = r.balance(earned, 500, used);
+            let price = HintCost::from(r.wire_cost()).for_locations(500);
+            assert_eq!(balance.wire_points() / price, hints, "{r}");
+        }
+    }
+
+    #[test]
+    fn overrides_apply_one_setting_at_a_time() {
+        let room = RoomOptions {
+            hint_mode: HintMode::Hybrid,
+            hint_total: 3,
+            ..Default::default()
+        };
+        let slot = HintOverrides {
+            cost: Some(cost("7.5")),
+            ..Default::default()
+        };
+        assert_eq!(room.hint_rules(slot), rules(HintMode::Hybrid, "7.5", 3));
     }
 }

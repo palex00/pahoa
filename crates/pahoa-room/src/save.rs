@@ -37,7 +37,7 @@
 //! Neither is speculative: both are measured in `tests/save_scale.rs`, which is
 //! also what decides whether journaled saves are worth building at all.
 
-use crate::options::RoomOptions;
+use crate::options::{HintCost, HintMode, RoomOptions};
 use crate::room::{QueueKey, SlotKey};
 use pahoa_multidata::{ClientStatus, Hint, HintStatus};
 // The item queues hold the protocol's `NetworkItem`, not the multidata's
@@ -67,13 +67,18 @@ const MAGIC: &[u8; 8] = b"PAHOASAV";
 /// stopped holding after a downgrade is worse than a room that will not start.
 /// **3 added `filters`**, as JSON rather than typed fields. See
 /// [`crate::filter`] for why that is the last bump this feature should need.
-pub const FORMAT_VERSION: u8 = 3;
+/// **4 widened the hint settings**: `hint_cost` in hundredths, `hint_mode` and
+/// `hint_total`.
+pub const FORMAT_VERSION: u8 = 4;
 
 /// The first version carrying `locked_slots`.
 const VERSION_LOCKED_SLOTS: u8 = 2;
 
 /// The first version carrying per-slot and room-wide `filters`.
 const VERSION_FILTERS: u8 = 3;
+
+/// The first version carrying fractional hint costs and hint modes.
+const VERSION_HINT_SETTINGS: u8 = 4;
 
 const ENCODING_RAW: u8 = 0;
 const ENCODING_ZLIB: u8 = 1;
@@ -411,7 +416,7 @@ impl Snapshot {
 
     fn decode_body(r: &mut Reader<'_>, version: u8) -> Result<Self> {
         let seed_name = r.str()?;
-        let options = decode_options(r)?;
+        let options = decode_options(r, version)?;
 
         let words = r.count()?;
         let mut rng_state = Vec::with_capacity(words.min(1024));
@@ -591,7 +596,9 @@ impl Snapshot {
 /// is the only source now, re-read on every start, which is also what lets a
 /// live rotation survive a restart.
 fn encode_options(w: &mut Writer, o: &RoomOptions) {
-    w.uvar(o.hint_cost as u64);
+    w.uvar(o.hint_cost.hundredths());
+    w.byte(encode_hint_mode(o.hint_mode));
+    w.uvar(o.hint_total as u64);
     w.uvar(o.location_check_points as u64);
     for mode in [
         o.release_mode,
@@ -609,8 +616,33 @@ fn encode_options(w: &mut Writer, o: &RoomOptions) {
     }
 }
 
-fn decode_options(r: &mut Reader<'_>) -> Result<RoomOptions> {
-    let hint_cost = r.u32var()?;
+fn encode_hint_mode(mode: HintMode) -> u8 {
+    match mode {
+        HintMode::Percent => 0,
+        HintMode::Total => 1,
+        HintMode::Hybrid => 2,
+    }
+}
+
+fn decode_hint_mode(r: &mut Reader<'_>) -> Result<HintMode> {
+    match r.byte()? {
+        0 => Ok(HintMode::Percent),
+        1 => Ok(HintMode::Total),
+        2 => Ok(HintMode::Hybrid),
+        _ => Err(SaveError::Malformed("unknown hint mode")),
+    }
+}
+
+fn decode_hint_cost(r: &mut Reader<'_>) -> Result<HintCost> {
+    HintCost::from_hundredths(r.uvar()?).ok_or(SaveError::Malformed("hint cost is out of range"))
+}
+
+fn decode_options(r: &mut Reader<'_>, version: u8) -> Result<RoomOptions> {
+    let (hint_cost, hint_mode, hint_total) = if version >= VERSION_HINT_SETTINGS {
+        (decode_hint_cost(r)?, decode_hint_mode(r)?, r.u32var()?)
+    } else {
+        (r.u32var()?.into(), HintMode::Percent, 0)
+    };
     let location_check_points = r.u32var()?;
     let mut modes = [Permission::Disabled; 4];
     for mode in &mut modes {
@@ -630,6 +662,8 @@ fn decode_options(r: &mut Reader<'_>) -> Result<RoomOptions> {
         server_password: None,
         slot_passwords: None,
         hint_cost,
+        hint_mode,
+        hint_total,
         location_check_points,
         release_mode: modes[0],
         collect_mode: modes[1],
@@ -884,6 +918,30 @@ mod tests {
         assert!(matches!(r.uvar(), Err(SaveError::Malformed(_))));
     }
 
+    #[test]
+    fn a_version_3_save_loads_its_whole_percentage() {
+        let mut w = Writer::default();
+        w.str("seed");
+        w.uvar(20); // hint_cost, in percent
+        w.uvar(1);
+        for _ in 0..4 {
+            w.tag(Permission::Goal as i64);
+        }
+        w.byte(1);
+        w.byte(2);
+        w.uvar(0); // tags
+        for _ in 0..15 {
+            w.uvar(0); // every collection, empty
+        }
+        let mut save = framed(&w.into_inner());
+        save[8] = 3;
+
+        let options = Snapshot::decode(&save).expect("decodes").options;
+        assert_eq!(options.hint_cost, 20.into());
+        assert_eq!(options.hint_mode, HintMode::Percent);
+        assert_eq!(options.hint_total, 0);
+    }
+
     /// The save carries no secrets, so a room started with a password keeps it
     /// across a restore rather than having it replaced by what was on disk.
     /// This is the regression test for the bug that motivated dropping them:
@@ -893,7 +951,7 @@ mod tests {
         let mut options = RoomOptions {
             password: Some("from-the-environment".to_string()),
             server_password: Some("admin-secret".to_string()),
-            hint_cost: 42,
+            hint_cost: 42.into(),
             ..Default::default()
         };
         options.slot_passwords = Some(BTreeMap::from([(3, "per-slot-secret".to_string())]));
@@ -913,12 +971,13 @@ mod tests {
         // And what comes back carries none of them, so a wholesale assignment
         // could only ever clear what was configured, which is why
         // `Room::restore` puts them back explicitly.
-        let decoded = decode_options(&mut Reader::new(&body)).expect("decodes");
+        let decoded = decode_options(&mut Reader::new(&body), FORMAT_VERSION).expect("decodes");
         assert_eq!(decoded.password, None);
         assert_eq!(decoded.server_password, None);
         assert!(decoded.slot_passwords.is_none());
         assert_eq!(
-            decoded.hint_cost, 42,
+            decoded.hint_cost,
+            42.into(),
             "the non-secret options still survive"
         );
     }

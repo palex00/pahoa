@@ -90,7 +90,7 @@ fn selection_and_pricing_match_archipelago() {
         let mut room = room_for(
             data,
             RoomOptions {
-                hint_cost: case["hint_cost_percent"].as_u64().unwrap() as u32,
+                hint_cost: (case["hint_cost_percent"].as_u64().unwrap() as u32).into(),
                 location_check_points: case["location_check_points"].as_u64().unwrap() as u32,
                 ..Default::default()
             },
@@ -120,7 +120,7 @@ fn selection_and_pricing_match_archipelago() {
         );
         assert_eq!(
             RoomOptions {
-                hint_cost: case["hint_cost_percent"].as_u64().unwrap() as u32,
+                hint_cost: (case["hint_cost_percent"].as_u64().unwrap() as u32).into(),
                 ..Default::default()
             }
             .hint_cost_for(room.multidata().locations.count_for(slot)),
@@ -393,7 +393,7 @@ fn hint_order_is_reproducible_for_a_given_seed() {
         let mut room = room_for(
             data,
             RoomOptions {
-                hint_cost: 0,
+                hint_cost: 0.into(),
                 ..Default::default()
             },
         );

@@ -46,7 +46,7 @@ use super::*;
 /// passwords, which [`Room::server_cmd_option`] refuses by name so the message
 /// can say why.
 const SETTABLE: &[(&str, Kind)] = &[
-    ("hint_cost", Kind::Int),
+    ("hint_cost", Kind::Percent),
     ("location_check_points", Kind::Int),
     ("release_mode", Kind::Mode),
     ("remaining_mode", Kind::Mode),
@@ -63,6 +63,7 @@ const REFUSED: &[&str] = &["password", "server_password"];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Int,
+    Percent,
     Mode,
     Bool,
 }
@@ -73,6 +74,7 @@ impl Kind {
     fn as_text(self) -> &'static str {
         match self {
             Self::Int => "int",
+            Self::Percent => "float",
             Self::Mode => "str",
             Self::Bool => "bool",
         }
@@ -257,6 +259,10 @@ impl Room {
 
         let push = match kind {
             Kind::Int => self.set_int_option(&name, value).map_err(|m| vec![m])?,
+            Kind::Percent => {
+                self.options.hint_cost = value.parse().map_err(|m| vec![m])?;
+                Push::PerSlot
+            }
             Kind::Mode => self.set_mode_option(&name, value).map_err(|m| vec![m])?,
             Kind::Bool => {
                 // `bool("off") is True` in Python, so the reference spells the
@@ -311,10 +317,6 @@ impl Room {
             ));
         };
         match name {
-            "hint_cost" => {
-                self.options.hint_cost = parsed;
-                Ok(Push::PerSlot)
-            }
             "location_check_points" => {
                 self.options.location_check_points = parsed;
                 Ok(Push::PerSlot)
@@ -411,7 +413,7 @@ impl Room {
                         ..Default::default()
                     };
                     if name == "hint_cost" {
-                        update.hint_cost = Some(self.options.hint_cost);
+                        update.hint_cost = Some(self.options.hint_cost.wire());
                     } else {
                         update.location_check_points = Some(self.options.location_check_points);
                     }

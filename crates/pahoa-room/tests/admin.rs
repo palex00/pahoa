@@ -864,7 +864,7 @@ fn option_changes_a_rule_over_the_admin_api() {
         },
     );
     assert!(outcome.ok, "{:?}", outcome.output);
-    assert_eq!(room.options.hint_cost, 42);
+    assert_eq!(room.options.hint_cost, 42.into());
 }
 
 /// The refusals are the `/option` ones, not a second set written for HTTP:

@@ -275,7 +275,7 @@ fn setting_an_option_takes_effect_and_marks_the_room_dirty() {
     let mut sink = Recorder::default();
     room.handle(conn, say("!admin /option hint_cost 42"), &mut sink);
 
-    assert_eq!(room.options.hint_cost, 42);
+    assert_eq!(room.options.hint_cost, 42.into());
     assert_eq!(
         admin_said(&sink, conn, &room)[0],
         "Set option hint_cost to 42"
@@ -306,7 +306,7 @@ fn a_set_option_survives_a_save_round_trip() {
             // Deliberately different from what was set, standing in for a flag
             // the room was restarted with: the save is authoritative for these,
             // so the restored values must win.
-            hint_cost: 10,
+            hint_cost: 10.into(),
             server_password: Some(SERVER_PASSWORD.to_string()),
             ..Default::default()
         },
@@ -315,7 +315,7 @@ fn a_set_option_survives_a_save_round_trip() {
         .restore(pahoa_room::save::Snapshot::decode(&bytes).expect("decodes"))
         .expect("restores");
 
-    assert_eq!(restored.options.hint_cost, 7);
+    assert_eq!(restored.options.hint_cost, 7.into());
     assert_eq!(restored.options.collect_mode, Permission::Goal);
     assert!(!restored.options.item_cheat);
     // The counterpart, and the reason the password setters are refused: the
@@ -560,7 +560,7 @@ fn an_unknown_option_lists_what_is_settable() {
 
     let said = admin_said(&sink, conn, &room).join(" ");
     assert!(said.starts_with("Unrecognized option 'nonsense'"), "{said}");
-    assert!(said.contains("hint_cost: int"), "{said}");
+    assert!(said.contains("hint_cost: float"), "{said}");
     // The listing is what a setter will accept, so the two refused ones must
     // not appear in it.
     assert!(!said.contains("server_password"), "{said}");
@@ -627,7 +627,7 @@ fn a_number_that_is_not_one_is_rejected_rather_than_silently_zero() {
     login(&mut room, conn);
     let before = room.options.hint_cost;
 
-    for bad in ["banana", "-5", "3.5"] {
+    for bad in ["banana", "-5", "3.555"] {
         let mut sink = Recorder::default();
         room.handle(
             conn,
@@ -635,7 +635,7 @@ fn a_number_that_is_not_one_is_rejected_rather_than_silently_zero() {
             &mut sink,
         );
         let said = admin_said(&sink, conn, &room).join(" ");
-        assert!(said.contains("whole number"), "{bad}: {said}");
+        assert!(said.contains("percentage"), "{bad}: {said}");
         assert_eq!(room.options.hint_cost, before, "{bad} took");
     }
 }

@@ -2855,7 +2855,7 @@ impl Room {
             // `false` would stop a client prompting for one it does need.
             password: self.password_required(),
             permissions: self.permissions(),
-            hint_cost: self.options.hint_cost,
+            hint_cost: self.options.hint_cost.wire(),
             location_check_points: self.options.location_check_points,
             games,
             datapackage_checksums: self
