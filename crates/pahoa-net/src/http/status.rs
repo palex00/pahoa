@@ -63,6 +63,8 @@ pub struct DataStore {
 #[derive(Debug, Clone)]
 pub struct Options {
     pub hint_cost: pahoa_room::HintCost,
+    pub hint_mode: &'static str,
+    pub hint_total: u32,
     pub location_check_points: u32,
     pub release_mode: &'static str,
     pub collect_mode: &'static str,
@@ -196,6 +198,8 @@ pub fn document(
 
         "options": {
             "hint_cost": live.options.hint_cost.to_json(),
+            "hint_mode": live.options.hint_mode,
+            "hint_total": live.options.hint_total,
             "location_check_points": live.options.location_check_points,
             "release_mode": live.options.release_mode,
             "collect_mode": live.options.collect_mode,

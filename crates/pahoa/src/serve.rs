@@ -579,11 +579,21 @@ fn overruled_options(
 
     // Flag spelling, what was asked for, what the save had. Rendered eagerly
     // because a `Permission` and a `u32` do not share a type.
-    let compared: [(&str, String, String); 8] = [
+    let compared: [(&str, String, String); 10] = [
         (
             "--hint-cost",
             asked_for.hint_cost.to_string(),
             restored.hint_cost.to_string(),
+        ),
+        (
+            "--hint-mode",
+            asked_for.hint_mode.as_text().to_string(),
+            restored.hint_mode.as_text().to_string(),
+        ),
+        (
+            "--hint-total",
+            asked_for.hint_total.to_string(),
+            restored.hint_total.to_string(),
         ),
         (
             "--location-check-points",

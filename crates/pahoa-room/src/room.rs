@@ -14,7 +14,7 @@ use crate::conn::{Client, ConnId, FeedPolicy, non_game_verb, python_list_repr, t
 use crate::datapackage::DataPackageCache;
 use crate::effect::{CloseReason, EffectSink, Recipients, Trigger};
 use crate::hints::HintStore;
-use crate::options::RoomOptions;
+use crate::options::{HintBalance, HintMode, HintOverrides, HintRules, RoomOptions};
 use crate::save::{SaveError, Snapshot};
 use pahoa_multidata::{DataPackage as NameTables, Hint, MultiData, SlotType};
 use pahoa_proto::server::*;
@@ -714,7 +714,7 @@ impl Room {
             missing_locations: self.missing_locations(key),
             checked_locations: self.checked_locations(key),
             slot_info: self.slot_info_package(),
-            hint_points: self.slot_points(key),
+            hint_points: self.hint_balance(key).wire_points(),
             slot_data,
         })));
 
@@ -1733,7 +1733,7 @@ impl Room {
                 Recipients::Slot(key),
                 &[ServerPacket::RoomUpdate(Box::new(RoomUpdate {
                     checked_locations: Some(fresh),
-                    hint_points: Some(self.slot_points(key)),
+                    hint_points: Some(self.hint_balance(key).wire_points()),
                     ..Default::default()
                 }))],
             );
@@ -2768,7 +2768,7 @@ impl Room {
         out.broadcast(
             Recipients::Slot(key),
             &[ServerPacket::RoomUpdate(Box::new(RoomUpdate {
-                hint_points: Some(self.slot_points(key)),
+                hint_points: Some(self.hint_balance(key).wire_points()),
                 ..Default::default()
             }))],
         );
@@ -2855,7 +2855,7 @@ impl Room {
             // `false` would stop a client prompting for one it does need.
             password: self.password_required(),
             permissions: self.permissions(),
-            hint_cost: self.options.hint_cost.wire(),
+            hint_cost: self.hint_rules(None).wire_cost(),
             location_check_points: self.options.location_check_points,
             games,
             datapackage_checksums: self
@@ -2969,14 +2969,26 @@ impl Room {
             .collect()
     }
 
-    /// `location_check_points * checks - hint_cost_absolute * hints_used`
-    /// (`MultiServer.py:1845-1852`).
-    pub fn slot_points(&self, key: SlotKey) -> i64 {
+    /// The hint settings in force for a slot, or the room's own for `None`.
+    pub fn hint_rules(&self, key: Option<SlotKey>) -> HintRules {
+        let _ = key;
+        self.options.hint_rules(HintOverrides::default())
+    }
+
+    /// What a slot has left to spend on hints.
+    pub fn hint_balance(&self, key: SlotKey) -> HintBalance {
         let checks = self.checked_count(key) as i64;
-        let total = self.data.locations.count_for(key.1);
-        let used = self.hints_used.get(&key).copied().unwrap_or(0);
-        self.options.location_check_points as i64 * checks
-            - self.options.hint_cost_for(total) * used
+        self.hint_rules(Some(key)).balance(
+            self.options.location_check_points as i64 * checks,
+            self.data.locations.count_for(key.1),
+            self.hints_used(key),
+        )
+    }
+
+    /// `location_check_points * checks - hint_cost_absolute * hints_used`
+    /// (`MultiServer.py:1845-1852`), in percent mode.
+    pub fn slot_points(&self, key: SlotKey) -> i64 {
+        self.hint_balance(key).points
     }
 
     /// Connections that should receive text broadcasts, i.e. everyone

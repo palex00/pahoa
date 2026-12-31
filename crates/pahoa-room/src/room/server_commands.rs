@@ -47,6 +47,8 @@ use super::*;
 /// can say why.
 const SETTABLE: &[(&str, Kind)] = &[
     ("hint_cost", Kind::Percent),
+    ("hint_mode", Kind::HintMode),
+    ("hint_total", Kind::Int),
     ("location_check_points", Kind::Int),
     ("release_mode", Kind::Mode),
     ("remaining_mode", Kind::Mode),
@@ -64,6 +66,7 @@ const REFUSED: &[&str] = &["password", "server_password"];
 enum Kind {
     Int,
     Percent,
+    HintMode,
     Mode,
     Bool,
 }
@@ -75,7 +78,7 @@ impl Kind {
         match self {
             Self::Int => "int",
             Self::Percent => "float",
-            Self::Mode => "str",
+            Self::HintMode | Self::Mode => "str",
             Self::Bool => "bool",
         }
     }
@@ -177,6 +180,8 @@ impl Room {
         let texts = vec![
             "Current options:".to_string(),
             format!("Option hint_cost is set to {}", o.hint_cost),
+            format!("Option hint_mode is set to {}", o.hint_mode.as_text()),
+            format!("Option hint_total is set to {}", o.hint_total),
             format!(
                 "Option location_check_points is set to {}",
                 o.location_check_points
@@ -263,6 +268,10 @@ impl Room {
                 self.options.hint_cost = value.parse().map_err(|m| vec![m])?;
                 Push::PerSlot
             }
+            Kind::HintMode => {
+                self.options.hint_mode = value.parse().map_err(|m| vec![m])?;
+                Push::PerSlot
+            }
             Kind::Mode => self.set_mode_option(&name, value).map_err(|m| vec![m])?,
             Kind::Bool => {
                 // `bool("off") is True` in Python, so the reference spells the
@@ -321,6 +330,10 @@ impl Room {
                 self.options.location_check_points = parsed;
                 Ok(Push::PerSlot)
             }
+            "hint_total" => {
+                self.options.hint_total = parsed;
+                Ok(Push::PerSlot)
+            }
             "compatibility" => {
                 let level = u8::try_from(parsed)
                     .map_err(|_| format!("compatibility is 0, 1 or 2, not {parsed}."))?;
@@ -371,6 +384,8 @@ impl Room {
         let o = &self.options;
         match name {
             "hint_cost" => o.hint_cost.to_string(),
+            "hint_mode" => o.hint_mode.as_text().to_string(),
+            "hint_total" => o.hint_total.to_string(),
             "location_check_points" => o.location_check_points.to_string(),
             "compatibility" => o.compatibility.to_string(),
             "release_mode" => o.release_mode.as_text().to_string(),
@@ -409,13 +424,13 @@ impl Room {
                     .collect();
                 for key in keys {
                     let mut update = RoomUpdate {
-                        hint_points: Some(self.slot_points(key)),
+                        hint_points: Some(self.hint_balance(key).wire_points()),
                         ..Default::default()
                     };
-                    if name == "hint_cost" {
-                        update.hint_cost = Some(self.options.hint_cost.wire());
-                    } else {
+                    if name == "location_check_points" {
                         update.location_check_points = Some(self.options.location_check_points);
+                    } else {
+                        update.hint_cost = Some(self.hint_rules(Some(key)).wire_cost());
                     }
                     out.broadcast(
                         Recipients::Slot(key),

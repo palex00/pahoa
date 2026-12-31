@@ -478,7 +478,7 @@ impl Room {
             "*".repeat(n)
         };
         let o = &self.options;
-        let texts = vec![
+        let mut texts = vec![
             "Current options:".to_string(),
             format!("Option hint_cost is set to {}", o.hint_cost),
             format!(
@@ -500,6 +500,11 @@ impl Room {
             format!("Option item_cheat is set to {}", py_bool(o.item_cheat)),
             format!("Option compatibility is set to {}", o.compatibility),
         ];
+        // The reference has no such options, so a room not using them says nothing.
+        if o.hint_mode != HintMode::Percent {
+            texts.push(format!("Option hint_mode is set to {}", o.hint_mode.as_text()));
+            texts.push(format!("Option hint_total is set to {}", o.hint_total));
+        }
         self.notify_multiple(caller, texts, out);
     }
 
@@ -1198,20 +1203,13 @@ impl Room {
             return;
         };
         let slot = key.1;
-        let points_available = self.slot_points(key);
-        let cost = self
-            .options
-            .hint_cost_for(self.data.locations.count_for(slot));
+        let funds = self.hint_balance(key);
 
         // Bare `!hint` re-shows what you already know and quotes the price.
         if input.is_empty() {
             let owned: Vec<Hint> = self.hints.get(key).to_vec();
             self.show_hints(Some(caller), key, owned, Some(&[slot]), out);
-            self.notify(
-                caller,
-                format!("A hint costs {cost} points. You have {points_available} points."),
-                out,
-            );
+            self.notify(caller, funds.quote(), out);
             return;
         }
 
@@ -1283,7 +1281,7 @@ impl Room {
         };
 
         if candidates.is_empty() {
-            let text = if points_available >= cost {
+            let text = if funds.can_afford() {
                 let kind = if for_location { "location" } else { "item" };
                 format!(
                     "Nothing found for recognized {kind} name \"{subject}\". \
@@ -1291,16 +1289,13 @@ impl Room {
                     if for_location { "Location" } else { "Item" }
                 )
             } else {
-                format!(
-                    "You can't afford the hint. You have {points_available} points and \
-                     need at least {cost}."
-                )
+                funds.refusal()
             };
             self.notify(caller, text, out);
             return;
         }
 
-        self.pay_for_hints(Some(caller), key, candidates, points_available, cost, out);
+        self.pay_for_hints(Some(caller), key, candidates, out);
     }
 
     /// Split candidates into already-known and new, charge for the new ones,
@@ -1313,11 +1308,10 @@ impl Room {
         caller: Option<Caller<'_>>,
         key: SlotKey,
         candidates: Vec<Hint>,
-        points_available: i64,
-        cost: i64,
         out: &mut dyn EffectSink,
     ) -> usize {
         let team = key.0;
+        let funds = self.hint_balance(key);
         let (known, fresh): (Vec<Hint>, Vec<Hint>) = candidates
             .into_iter()
             .partition(|h| self.hints.contains(key, &h.identity()));
@@ -1337,7 +1331,7 @@ impl Room {
         }
 
         let (found, unfound): (Vec<Hint>, Vec<Hint>) = fresh.into_iter().partition(|h| h.found);
-        let budget = crate::hints::budget(cost, points_available, !unfound.is_empty());
+        let budget = crate::hints::budget(&funds, !unfound.is_empty());
 
         // Split the borrow: the sphere lookup reads the multidata while the
         // shuffle advances the room's PRNG.
@@ -1355,7 +1349,7 @@ impl Room {
         // would leave the history disagreeing with the player about what they
         // were told. `known` is excluded because they had it already.
         //
-        // Described before `hints_used` moves, since that is what `slot_points`
+        // Described before `hints_used` moves, since that is what `hint_balance`
         // reads and the "after" balance has to be taken on the far side of it.
         let described: Vec<String> = found
             .iter()
@@ -1388,9 +1382,8 @@ impl Room {
                 key,
                 &self.slot_alias(key),
                 described,
-                cost,
-                points_available,
-                self.slot_points(key),
+                &funds,
+                &self.hint_balance(key),
             ));
         }
 
@@ -1405,23 +1398,24 @@ impl Room {
         self.show_hints(caller, key, announce, None, out);
 
         if !remaining.is_empty() {
-            let now = self.slot_points(key);
+            let now = self.hint_balance(key);
             // Floored division, like Python's `//`: with a negative balance the
             // truncating form would report "you can't afford any more" as
             // "rerun for more".
-            let broke = cost != 0 && now.div_euclid(cost) == 0;
+            let broke = match now.rules.mode {
+                HintMode::Percent => now.cost != 0 && now.points.div_euclid(now.cost) == 0,
+                HintMode::Total | HintMode::Hybrid => !now.can_afford(),
+            };
             let text = if got_something && broke {
                 format!(
                     "There may be more hintables, however, you cannot afford to pay for \
-                     any more.  You have {now} and need at least {cost}."
+                     any more.  {}",
+                    now.shortfall()
                 )
             } else if got_something {
                 "There may be more hintables, you can rerun the command to find more.".to_string()
             } else {
-                format!(
-                    "You can't afford the hint. You have {now} points and need at least \
-                     {cost}."
-                )
+                now.refusal()
             };
             if let Some(caller) = caller {
                 self.notify(caller, text, out);

@@ -652,6 +652,8 @@ pub async fn run_with_saves(
                     },
                     options: crate::http::Options {
                         hint_cost: room.options.hint_cost,
+                        hint_mode: room.options.hint_mode.as_text(),
+                        hint_total: room.options.hint_total,
                         location_check_points: room.options.location_check_points,
                         release_mode: room.options.release_mode.as_text(),
                         collect_mode: room.options.collect_mode.as_text(),

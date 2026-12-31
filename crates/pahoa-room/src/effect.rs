@@ -506,6 +506,8 @@ impl JournalEvent {
             serde_json::json!({
                 "at": at,
                 "hint_cost": options.hint_cost.to_json(),
+                "hint_mode": options.hint_mode.as_text(),
+                "hint_total": options.hint_total,
                 "location_check_points": options.location_check_points,
                 "release_mode": options.release_mode.as_text(),
                 "collect_mode": options.collect_mode.as_text(),
@@ -562,26 +564,28 @@ impl JournalEvent {
         key: crate::SlotKey,
         player: &str,
         granted: Vec<String>,
-        cost: i64,
-        points_before: i64,
-        points_after: i64,
+        before: &crate::HintBalance,
+        after: &crate::HintBalance,
     ) -> Self {
-        Self::new(
-            "hints",
-            serde_json::json!({
-                "at": at,
-                "team": key.0,
-                "slot": key.1,
-                "player": player,
-                "granted": granted,
-                "cost": cost,
-                "points_before": points_before,
-                "points_after": points_after,
-            })
-            .as_object()
-            .expect("json! built an object")
-            .clone(),
-        )
+        let mode = before.rules.mode;
+        let mut record = serde_json::json!({
+            "at": at,
+            "team": key.0,
+            "slot": key.1,
+            "player": player,
+            "granted": granted,
+            "cost": if mode == crate::HintMode::Total { 0 } else { before.cost },
+            "points_before": before.points,
+            "points_after": after.points,
+        })
+        .as_object()
+        .expect("json! built an object")
+        .clone();
+        if mode != crate::HintMode::Percent {
+            record.insert("hints_left_before".to_string(), before.hints_left.into());
+            record.insert("hints_left_after".to_string(), after.hints_left.into());
+        }
+        Self::new("hints", record)
     }
 
     /// An item conjured through the cheat console.

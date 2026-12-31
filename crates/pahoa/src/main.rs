@@ -108,6 +108,9 @@ ROOM OPTIONS
     --hint-cost <percent>        Hint price, as a percentage of a slot's own
                                  location count (default 10; 0 makes hints free;
                                  up to two decimals, such as 7.5)
+    --hint-mode <mode>           percent, total, hybrid (default percent)
+    --hint-total <n>             Hints per slot in total mode, or free hints per
+                                 slot in hybrid mode (default 0)
     --location-check-points <n>  Points earned per check (default 1)
     --release-mode <mode>        auto, enabled, disabled, goal, auto-enabled
                                  (default auto)
@@ -156,6 +159,8 @@ const SERVE_OPTS: &[Opt] = &[
     value("--password", &[]),
     value("--server-password", &["--server_password"]),
     value("--hint-cost", &["--hint_cost"]),
+    value("--hint-mode", &["--hint_mode"]),
+    value("--hint-total", &["--hint_total"]),
     value("--location-check-points", &["--location_check_points"]),
     value("--release-mode", &["--release_mode"]),
     value("--collect-mode", &["--collect_mode"]),
@@ -288,6 +293,14 @@ fn serve_command(argv: &[String]) -> Result<(), String> {
     if let Some(v) = args.number::<HintCost>("--hint-cost")? {
         options.hint_cost = v;
     }
+    if let Some(v) = args.get("--hint-mode") {
+        options.hint_mode = v
+            .parse()
+            .map_err(|_| format!("--hint-mode: expected percent, total or hybrid, got {v:?}"))?;
+    }
+    if let Some(v) = args.number::<u32>("--hint-total")? {
+        options.hint_total = v;
+    }
     if let Some(v) = args.number::<u32>("--location-check-points")? {
         options.location_check_points = v;
     }
@@ -325,6 +338,8 @@ fn serve_command(argv: &[String]) -> Result<(), String> {
     // knows about pairs.
     let explicit_options: Vec<&'static str> = [
         "--hint-cost",
+        "--hint-mode",
+        "--hint-total",
         "--location-check-points",
         "--release-mode",
         "--collect-mode",

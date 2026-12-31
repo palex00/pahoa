@@ -594,11 +594,7 @@ impl Room {
             // The slot's own economy, exactly as `!hint` would apply it:
             // an administrator asking without `force` is asking on the
             // player's behalf, not overriding them.
-            let points = self.slot_points(key);
-            let cost = self
-                .options
-                .hint_cost_for(self.data.locations.count_for(slot));
-            let granted = self.pay_for_hints(None, key, hints, points, cost, out);
+            let granted = self.pay_for_hints(None, key, hints, out);
             out.mark_dirty();
             AdminOutcome::ok(
                 format!(

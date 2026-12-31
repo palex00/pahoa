@@ -228,6 +228,54 @@ impl HintBalance {
         by_points || self.hints_left > 0
     }
 
+    /// The answer to a bare `!hint`.
+    pub fn quote(&self) -> String {
+        let Self {
+            rules,
+            cost,
+            points,
+            hints_left,
+            ..
+        } = self;
+        match rules.mode {
+            HintMode::Percent => {
+                format!("A hint costs {cost} points. You have {points} points.")
+            }
+            HintMode::Total => format!("You have {hints_left} of {} hints left.", rules.total),
+            HintMode::Hybrid => format!(
+                "A hint costs {cost} points. You have {points} points and {hints_left} of {} \
+                 free hints left.",
+                rules.total
+            ),
+        }
+    }
+
+    /// Why a hint was refused.
+    pub fn refusal(&self) -> String {
+        let Self { cost, points, .. } = self;
+        match self.rules.mode {
+            HintMode::Percent => format!(
+                "You can't afford the hint. You have {points} points and need at least {cost}."
+            ),
+            HintMode::Total | HintMode::Hybrid => {
+                format!("You can't afford the hint. {}", self.shortfall())
+            }
+        }
+    }
+
+    pub fn shortfall(&self) -> String {
+        let Self { cost, points, .. } = self;
+        let total = self.rules.total;
+        match self.rules.mode {
+            HintMode::Percent => format!("You have {points} and need at least {cost}."),
+            HintMode::Total => format!("You have 0 of {total} hints left."),
+            HintMode::Hybrid => format!(
+                "You have {points} points and need at least {cost}, with 0 of {total} free \
+                 hints left."
+            ),
+        }
+    }
+
     /// `hint_points` as clients should see it.
     ///
     /// Clients only know points and a percentage, so hints that cost no points

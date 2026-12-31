@@ -37,6 +37,7 @@ use pahoa_pyrandom::PyRandom;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::options::HintBalance;
 use crate::room::SlotKey;
 
 /// Every slot's hints, in insertion order.
@@ -337,19 +338,18 @@ pub const UNLIMITED: usize = 1000;
 /// Zero cost means unlimited; otherwise the player gets **one** per invocation
 /// even if they could afford several, and hints for already-found locations are
 /// free (`MultiServer.py:1765-1771`).
-pub fn budget(cost: i64, points_available: i64, any_unfound: bool) -> usize {
-    if !any_unfound || cost == 0 {
+pub fn budget(funds: &HintBalance, any_unfound: bool) -> usize {
+    if !any_unfound || funds.unlimited() {
         UNLIMITED
-    } else if points_available / cost > 0 {
-        1
     } else {
-        0
+        usize::from(funds.can_afford())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::{HintMode, HintRules};
 
     fn hint(recv: u32, find: u32, loc: i64) -> Hint {
         Hint {
@@ -437,14 +437,23 @@ mod tests {
 
     #[test]
     fn a_paid_hint_is_limited_to_one_per_call() {
+        // A hundred locations, so the percentage is also the price in points.
+        let funds = |cost: u32, points| {
+            HintRules {
+                mode: HintMode::Percent,
+                cost: cost.into(),
+                total: 0,
+            }
+            .balance(points, 100, 0)
+        };
         // Affordable: exactly one, however many points are banked.
-        assert_eq!(budget(5, 100, true), 1);
+        assert_eq!(budget(&funds(5, 100), true), 1);
         // Unaffordable: none.
-        assert_eq!(budget(5, 4, true), 0);
+        assert_eq!(budget(&funds(5, 4), true), 0);
         // Free hints are unlimited...
-        assert_eq!(budget(0, 0, true), UNLIMITED);
+        assert_eq!(budget(&funds(0, 0), true), UNLIMITED);
         // ...as are hints for locations already found.
-        assert_eq!(budget(5, 0, false), UNLIMITED);
+        assert_eq!(budget(&funds(5, 0), false), UNLIMITED);
     }
 
     #[test]
