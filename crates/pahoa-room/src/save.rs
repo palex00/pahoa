@@ -37,7 +37,7 @@
 //! Neither is speculative: both are measured in `tests/save_scale.rs`, which is
 //! also what decides whether journaled saves are worth building at all.
 
-use crate::options::{HintCost, HintMode, RoomOptions};
+use crate::options::{HintCost, HintMode, HintOverrides, RoomOptions};
 use crate::room::{QueueKey, SlotKey};
 use pahoa_multidata::{ClientStatus, Hint, HintStatus};
 // The item queues hold the protocol's `NetworkItem`, not the multidata's
@@ -68,7 +68,7 @@ const MAGIC: &[u8; 8] = b"PAHOASAV";
 /// **3 added `filters`**, as JSON rather than typed fields. See
 /// [`crate::filter`] for why that is the last bump this feature should need.
 /// **4 widened the hint settings**: `hint_cost` in hundredths, `hint_mode` and
-/// `hint_total`.
+/// `hint_total`, plus `hint_overrides` at the end.
 pub const FORMAT_VERSION: u8 = 4;
 
 /// The first version carrying `locked_slots`.
@@ -178,6 +178,9 @@ pub struct Snapshot {
     /// Validation therefore happens where the rules enter, in
     /// [`crate::filter::Filter::from_json`]. Added in format version 3.
     pub filters: Vec<(String, Arc<Value>)>,
+
+    /// Per-slot hint settings. Added in format version 4.
+    pub hint_overrides: Vec<(SlotKey, HintOverrides)>,
 }
 
 impl Snapshot {
@@ -411,6 +414,26 @@ impl Snapshot {
             w.bytes(&json);
         }
 
+        // Version 4.
+        let mut overrides: Vec<_> = self.hint_overrides.iter().collect();
+        overrides.sort_unstable_by_key(|(key, _)| *key);
+        w.uvar(overrides.len() as u64);
+        for (key, o) in overrides {
+            w.key(*key);
+            w.byte(u8::from(o.mode.is_some()));
+            if let Some(mode) = o.mode {
+                w.byte(encode_hint_mode(mode));
+            }
+            w.byte(u8::from(o.cost.is_some()));
+            if let Some(cost) = o.cost {
+                w.uvar(cost.hundredths());
+            }
+            w.byte(u8::from(o.total.is_some()));
+            if let Some(total) = o.total {
+                w.uvar(total as u64);
+            }
+        }
+
         w.into_inner()
     }
 
@@ -565,6 +588,24 @@ impl Snapshot {
             }
         }
 
+        let mut hint_overrides = Vec::new();
+        if version >= VERSION_HINT_SETTINGS {
+            for _ in 0..r.count()? {
+                let key = r.key()?;
+                let mut o = HintOverrides::default();
+                if r.byte()? != 0 {
+                    o.mode = Some(decode_hint_mode(r)?);
+                }
+                if r.byte()? != 0 {
+                    o.cost = Some(decode_hint_cost(r)?);
+                }
+                if r.byte()? != 0 {
+                    o.total = Some(r.u32var()?);
+                }
+                hint_overrides.push((key, o));
+            }
+        }
+
         Ok(Self {
             seed_name,
             options,
@@ -582,6 +623,7 @@ impl Snapshot {
             connected_at,
             locked_slots,
             filters,
+            hint_overrides,
         })
     }
 }

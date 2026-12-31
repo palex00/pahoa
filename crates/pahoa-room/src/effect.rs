@@ -539,6 +539,31 @@ impl JournalEvent {
         )
     }
 
+    /// One slot's hint setting changed. `value` is `None` when it went back to
+    /// following the room.
+    pub fn slot_option_changed(
+        at: f64,
+        key: crate::SlotKey,
+        player: &str,
+        option: &str,
+        value: Option<&str>,
+    ) -> Self {
+        Self::new(
+            "slot_option_changed",
+            serde_json::json!({
+                "at": at,
+                "team": key.0,
+                "slot": key.1,
+                "player": player,
+                "option": option,
+                "value": value,
+            })
+            .as_object()
+            .expect("json! built an object")
+            .clone(),
+        )
+    }
+
     /// A slot's password was set or cleared, with the value withheld.
     ///
     /// Clearing **locks** the slot rather than opening it, so `set: false` is

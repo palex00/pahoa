@@ -505,6 +505,12 @@ impl Room {
             texts.push(format!("Option hint_mode is set to {}", o.hint_mode.as_text()));
             texts.push(format!("Option hint_total is set to {}", o.hint_total));
         }
+        if let Some(key) = self.slot_of(caller)
+            && self.hint_overrides.contains_key(&key)
+        {
+            let rules = self.hint_rules(Some(key));
+            texts.push(format!("Your slot has its own hint settings: {rules}"));
+        }
         self.notify_multiple(caller, texts, out);
     }
 

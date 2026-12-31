@@ -6,6 +6,7 @@
 
 mod admin;
 mod commands;
+mod hint_settings;
 mod server_commands;
 
 pub use admin::{AdminCommand, AdminOutcome, SEND_MULTIPLE_LIMIT};
@@ -181,6 +182,8 @@ pub struct Room {
     activity_at: HashMap<SlotKey, f64>,
     connected_at: HashMap<SlotKey, f64>,
     hints_used: HashMap<SlotKey, i64>,
+    /// Slots with hint settings of their own. Entries are never empty.
+    hint_overrides: BTreeMap<SlotKey, HintOverrides>,
     hints: HintStore,
     /// Seeded from the seed name, exactly as the reference does at load
     /// (`MultiServer.py:535`), so hint ordering is reproducible for a seed.
@@ -319,6 +322,7 @@ impl Room {
             activity_at: HashMap::new(),
             connected_at: HashMap::new(),
             hints_used: HashMap::new(),
+            hint_overrides: BTreeMap::new(),
             hints,
             rng,
             allow_releases: HashSet::new(),
@@ -729,6 +733,15 @@ impl Room {
                 }));
                 self.clients.get_mut(&conn).expect("registered").send_index = len;
             }
+        }
+
+        // `RoomInfo` went out before the slot was known, so it quoted the room's
+        // hint cost.
+        if !self.hint_overrides.is_empty() {
+            reply.push(ServerPacket::RoomUpdate(Box::new(RoomUpdate {
+                hint_cost: Some(self.hint_rules(Some(key)).wire_cost()),
+                ..Default::default()
+            })));
         }
 
         // **`Connected` goes out before the join announcement, and the
@@ -2971,8 +2984,8 @@ impl Room {
 
     /// The hint settings in force for a slot, or the room's own for `None`.
     pub fn hint_rules(&self, key: Option<SlotKey>) -> HintRules {
-        let _ = key;
-        self.options.hint_rules(HintOverrides::default())
+        let overrides = key.and_then(|key| self.hint_overrides.get(&key));
+        self.options.hint_rules(overrides.copied().unwrap_or_default())
     }
 
     /// What a slot has left to spend on hints.
@@ -3263,6 +3276,7 @@ impl Room {
                 .map(|(k, v)| (*k, Arc::clone(v)))
                 .collect(),
             hints_used: self.hints_used.iter().map(|(k, v)| (*k, *v)).collect(),
+            hint_overrides: self.hint_overrides.iter().map(|(k, v)| (*k, *v)).collect(),
             name_aliases: self
                 .name_aliases
                 .iter()
@@ -3349,6 +3363,7 @@ impl Room {
                 .replace(key, Arc::try_unwrap(list).unwrap_or_else(|a| (*a).clone()));
         }
         self.hints_used = snapshot.hints_used.into_iter().collect();
+        self.hint_overrides = snapshot.hint_overrides.into_iter().collect();
         self.name_aliases = snapshot.name_aliases.into_iter().collect();
         self.client_game_state = snapshot.client_game_state.into_iter().collect();
         self.group_collected = snapshot

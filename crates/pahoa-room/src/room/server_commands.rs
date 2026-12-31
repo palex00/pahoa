@@ -131,6 +131,12 @@ impl Room {
             "option" => self.server_cmd_option(conn, &args, out),
             "options" => self.server_cmd_options(conn, out),
             "help" => self.server_cmd_help(conn, out),
+            command @ ("hint_cost" | "hint_mode" | "hint_total" | "hint_reset"
+            | "hint_reset_all" | "hint_settings") => {
+                // Slot names may contain spaces, so these take the raw text.
+                let rest = raw.trim_start()[first.len()..].trim();
+                self.server_cmd_hint_settings(conn, command, rest, out);
+            }
             other => {
                 self.admin_out(
                     conn,
@@ -143,7 +149,7 @@ impl Room {
 
     /// One line of `/` command output, which is `AdminCommandResult` rather
     /// than the `CommandResult` a `!` command replies with.
-    fn admin_out(&self, conn: ConnId, text: String, out: &mut dyn EffectSink) {
+    pub(super) fn admin_out(&self, conn: ConnId, text: String, out: &mut dyn EffectSink) {
         self.notify_admin(conn, vec![text], out);
     }
 
@@ -155,6 +161,20 @@ impl Room {
             "    List all current options".to_string(),
             "/option <name> <value>".to_string(),
             "    Set an option for the server".to_string(),
+            "/hint_mode <percent|total|hybrid> [slot name]".to_string(),
+            "    Set how hints are paid for, for the room or for one slot".to_string(),
+            "/hint_cost <percent> [slot name]".to_string(),
+            "    Set the hint price, used by percent and hybrid mode".to_string(),
+            "/hint_total <number> [slot name]".to_string(),
+            "    Set the number of hints, used by total and hybrid mode".to_string(),
+            "/hint_mode, /hint_cost or /hint_total reset <slot name>".to_string(),
+            "    Make one setting of a slot follow the room again".to_string(),
+            "/hint_reset <slot name>".to_string(),
+            "    Make all hint settings of a slot follow the room again".to_string(),
+            "/hint_reset_all".to_string(),
+            "    Make every slot follow the room again".to_string(),
+            "/hint_settings".to_string(),
+            "    List the hint settings of the room and of slots with their own".to_string(),
         ];
         // Said plainly, because the gap is deliberate and an administrator who
         // reaches for `/release` should learn where it went rather than
@@ -423,15 +443,15 @@ impl Room {
                     .map(|(key, _)| *key)
                     .collect();
                 for key in keys {
-                    let mut update = RoomUpdate {
+                    if name != "location_check_points" {
+                        self.push_hint_settings(key, out);
+                        continue;
+                    }
+                    let update = RoomUpdate {
                         hint_points: Some(self.hint_balance(key).wire_points()),
+                        location_check_points: Some(self.options.location_check_points),
                         ..Default::default()
                     };
-                    if name == "location_check_points" {
-                        update.location_check_points = Some(self.options.location_check_points);
-                    } else {
-                        update.hint_cost = Some(self.hint_rules(Some(key)).wire_cost());
-                    }
                     out.broadcast(
                         Recipients::Slot(key),
                         &[ServerPacket::RoomUpdate(Box::new(update))],
